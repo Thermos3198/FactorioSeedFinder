@@ -1,5 +1,5 @@
 -- Factorio 2.1.26 Persistent Seed Probe Scenario
--- Communicates via RCON command /fsf <json> and writes structured JSON to script-output/probe-result.json
+-- Communicates via RCON command /fsf <json> and writes structured JSON to script-output/
 
 local surface_seq = 0
 
@@ -20,6 +20,10 @@ local function safe_delete_surface(surface)
   end
 end
 
+script.on_init(function()
+  game.speed = 100
+end)
+
 local function deep_copy(orig)
   if type(orig) ~= "table" then return orig end
   local copy = {}
@@ -32,7 +36,6 @@ end
 local function mgs_to_table(mgs)
   if not mgs then return {} end
   if type(mgs) == "table" then return deep_copy(mgs) end
-  -- Factorio LuaStruct userdata: copy known MapGenSettings fields explicitly
   local out = {
     seed = mgs.seed,
     width = mgs.width,
@@ -67,26 +70,38 @@ local function mgs_to_table(mgs)
   return out
 end
 
-local PLANET_SEED_DELTAS = nil
+-- Verified Factorio 2.1.26 Space Age planetary seed offsets relative to Nauvis seed.
+-- Unknown modded planets fall back to dynamic measurement without spawning core surfaces at startup.
+local CORE_PLANET_DELTAS = {
+  nauvis = 0,
+  vulcanus = 1249812791,
+  fulgora = 2967579010,
+  gleba = 3215082971,
+  aquilo = 3111799872
+}
+local PLANET_SEED_DELTAS = {}
 
 local function get_planet_seed_delta(planet_name)
-  if planet_name == "nauvis" then return 0 end
-  if not PLANET_SEED_DELTAS then
-    PLANET_SEED_DELTAS = { nauvis = 0 }
-    local base_seed = game.default_map_gen_settings.seed
-    for name, pl in pairs(game.planets) do
-      if name ~= "nauvis" then
-        local had_surface = (pl.surface ~= nil)
-        local surf = pl.surface or pl.create_surface()
-        local p_seed = surf.map_gen_settings.seed
-        PLANET_SEED_DELTAS[name] = (p_seed - base_seed) % 4294967296
-        if not had_surface then
-          safe_delete_surface(surf)
-        end
-      end
-    end
+  local core = CORE_PLANET_DELTAS[planet_name]
+  if core ~= nil then return core end
+  if PLANET_SEED_DELTAS[planet_name] ~= nil then
+    return PLANET_SEED_DELTAS[planet_name]
   end
-  return PLANET_SEED_DELTAS[planet_name] or 0
+  local pl = game.planets[planet_name]
+  if not pl then
+    PLANET_SEED_DELTAS[planet_name] = 0
+    return 0
+  end
+  local base_seed = game.default_map_gen_settings.seed
+  local had_surface = (pl.surface ~= nil)
+  local surf = pl.surface or pl.create_surface()
+  local p_seed = surf.map_gen_settings.seed
+  local delta = (p_seed - base_seed) % 4294967296
+  PLANET_SEED_DELTAS[planet_name] = delta
+  if not had_surface then
+    safe_delete_surface(surf)
+  end
+  return delta
 end
 
 local function merge_planet_mgs(planet_name, base_mgs, target_seed, strip_decoratives)
@@ -130,7 +145,90 @@ local function merge_planet_mgs(planet_name, base_mgs, target_seed, strip_decora
   return mgs
 end
 
+-- Cache parsed MGS templates per (mgs_json, planet) so batch loops never re-copy LuaStruct userdata
+local MGS_CACHE = {}
+local MGS_CACHE_COUNT = 0
+local BASE_MGS_PARSED_CACHE = {}
+
+local function get_base_mgs(raw_json)
+  local key = (type(raw_json) == "string" and raw_json ~= "") and raw_json or "__default__"
+  local hit = BASE_MGS_PARSED_CACHE[key]
+  if hit ~= nil then return hit, key end
+  local parsed
+  if key == "__default__" then
+    parsed = mgs_to_table(game.default_map_gen_settings)
+  else
+    parsed = helpers.json_to_table(key) or mgs_to_table(game.default_map_gen_settings)
+  end
+  BASE_MGS_PARSED_CACHE[key] = parsed
+  return parsed, key
+end
+
+local function get_cached_planet_mgs(cache_key, planet_name, base_mgs)
+  local pkey = cache_key .. "::" .. planet_name
+  local entry = MGS_CACHE[pkey]
+  if entry then return entry end
+
+  if MGS_CACHE_COUNT > 24 then
+    MGS_CACHE = {}
+    MGS_CACHE_COUNT = 0
+  end
+
+  local merged = merge_planet_mgs(planet_name, base_mgs, 1, true)
+  local orig_w = (base_mgs and base_mgs.width) or merged.width or 0
+  local orig_h = (base_mgs and base_mgs.height) or merged.height or 0
+  entry = {
+    tpl = merged,
+    orig_width = orig_w,
+    orig_height = orig_h,
+    has_territories = (merged.territory_settings ~= nil),
+    delta = get_planet_seed_delta(planet_name),
+    prop_support = {}
+  }
+  MGS_CACHE[pkey] = entry
+  MGS_CACHE_COUNT = MGS_CACHE_COUNT + 1
+  return entry
+end
+
+-- Persistent 0-chunk surfaces for fast Stage-1 noise evaluation via map_gen_settings mutation
+local S1_SURFACES = {}
+
+local function calc_props_on_s1(planet_name, entry, seed, prop_names, points)
+  local tpl = entry.tpl
+  tpl.seed = (seed + entry.delta) % 4294967296
+  tpl.width = 0
+  tpl.height = 0
+
+  local s1_name = "fsf_s1_" .. planet_name
+  local surf = S1_SURFACES[planet_name]
+  if surf and surf.valid then
+    local ok_mut = pcall(function() surf.map_gen_settings = tpl end)
+    if not ok_mut then
+      safe_delete_surface(surf)
+      surf = game.create_surface(s1_name, tpl)
+      S1_SURFACES[planet_name] = surf
+    end
+  else
+    surf = game.surfaces[s1_name]
+    if surf and surf.valid then
+      pcall(function() surf.map_gen_settings = tpl end)
+    else
+      surf = game.create_surface(s1_name, tpl)
+    end
+    S1_SURFACES[planet_name] = surf
+  end
+
+  local props = surf.calculate_tile_properties(prop_names, points)
+  return props
+end
+
+local TILE_META_CACHE = {}
+
 local function build_tile_meta(tile_proto)
+  local name = tile_proto.name
+  local cached = TILE_META_CACHE[name]
+  if cached then return cached end
+
   local mc = tile_proto.map_color or { r = 0.2, g = 0.2, b = 0.2 }
   local r = mc.r or mc[1] or 0.2
   local g = mc.g or mc[2] or 0.2
@@ -145,7 +243,6 @@ local function build_tile_meta(tile_proto)
     b = math.floor(b + 0.5)
   end
 
-  local name = tile_proto.name
   local mask = tile_proto.collision_mask
   local layers = mask and mask.layers or mask or {}
 
@@ -186,12 +283,14 @@ local function build_tile_meta(tile_proto)
   local abs_tbl = tile_proto.absorptions_per_second
   local pol_abs = (abs_tbl and abs_tbl["pollution"]) or 0
 
-  return { r = r, g = g, b = b, cat = cat, pol_abs = pol_abs }
+  local meta = { r = r, g = g, b = b, cat = cat, pol_abs = pol_abs }
+  TILE_META_CACHE[name] = meta
+  return meta
 end
 
 local function handle_metadata(req)
   local planets = {}
-  for name, planet in pairs(game.planets) do
+  for name, _ in pairs(game.planets) do
     planets[#planets + 1] = {
       name = name,
       is_core = (name == "nauvis" or name == "vulcanus" or name == "fulgora" or name == "gleba" or name == "aquilo")
@@ -221,7 +320,6 @@ local function handle_parse_exchange(req)
   end
 
   local mgs = mgs_to_table(parsed.map_gen_settings)
-  -- Generate two calibration exchange strings so Node can locate the exact seed uint32 offset
   local mgs_a = deep_copy(mgs)
   mgs_a.seed = 0x11223344
   local s_a = game.create_surface(next_surface_name("calA"), mgs_a)
@@ -260,7 +358,7 @@ local function handle_build_exchange(req)
   write_result(req.req_id, { ok = true, exchange_string = ex })
 end
 
--- Build reusable sparse inner + perimeter polar points for Stage 1A native C++ noise probing
+-- Stage 1 polar enclosure & inner spawn points (16 inner + 36x3 perimeter = 124 pts)
 local STAGE1_POINTS = {}
 local STAGE1_INNER_COUNT = 16
 local STAGE1_RING_ANGLES = 36
@@ -276,49 +374,340 @@ do
     local rad = deg * math.pi / 180
     local cos_a = math.cos(rad)
     local sin_a = math.sin(rad)
-    STAGE1_POINTS[#STAGE1_POINTS + 1] = { cos_a * 140, sin_a * 140 }
-    STAGE1_POINTS[#STAGE1_POINTS + 1] = { cos_a * 210, sin_a * 210 }
+    STAGE1_POINTS[#STAGE1_POINTS + 1] = { cos_a * 110, sin_a * 110 }
+    STAGE1_POINTS[#STAGE1_POINTS + 1] = { cos_a * 155, sin_a * 155 }
+    STAGE1_POINTS[#STAGE1_POINTS + 1] = { cos_a * 200, sin_a * 200 }
   end
 end
 
-local function handle_stage1_prescreen(req)
-  local base_mgs = req.map_gen_settings_json and helpers.json_to_table(req.map_gen_settings_json) or mgs_to_table(game.default_map_gen_settings)
-  local seeds = req.seeds or {}
-  local min_enc = req.min_enclosure or 0
-  local passed = {}
+-- Cached grids for resource / terrain / off-world noise prescreening
+local NAUVIS_GRID_CACHE = {}
+local function get_nauvis_s1_grid(tile_radius)
+  local bound = math.max(160, tile_radius - 4)
+  local key = tostring(bound)
+  if NAUVIS_GRID_CACHE[key] then return NAUVIS_GRID_CACHE[key] end
+  local pts = {}
+  local dists = {}
+  local step = 8
+  for y = -bound, bound, step do
+    for x = -bound, bound, step do
+      pts[#pts + 1] = { x, y }
+      dists[#dists + 1] = math.sqrt(x * x + y * y)
+    end
+  end
+  local g = { pts = pts, dists = dists }
+  NAUVIS_GRID_CACHE[key] = g
+  return g
+end
 
-  for _, seed in ipairs(seeds) do
-    local mgs = merge_planet_mgs("nauvis", base_mgs, seed, true)
-    local s = game.create_surface(next_surface_name("s1"), mgs)
-    local props = s.calculate_tile_properties({ "elevation" }, STAGE1_POINTS)
+local OFFWORLD_GRID_CACHE = {}
+local function get_offworld_s1_grid(tile_radius)
+  local bound = math.max(156, tile_radius - 6)
+  local key = tostring(bound)
+  if OFFWORLD_GRID_CACHE[key] then return OFFWORLD_GRID_CACHE[key] end
+  local pts = {}
+  local step = 12
+  for y = -bound, bound, step do
+    for x = -bound, bound, step do
+      pts[#pts + 1] = { x, y }
+    end
+  end
+  local g = { pts = pts, cell_area = step * step }
+  OFFWORLD_GRID_CACHE[key] = g
+  return g
+end
+
+local function parse_gates(gates_arr)
+  local gte_gates = {}
+  local lte_gates = {}
+  if type(gates_arr) ~= "table" then return gte_gates, lte_gates end
+  for _, g in ipairs(gates_arr) do
+    if type(g) == "table" and type(g.metric) == "string" and type(g.value) == "number" then
+      if g.op == "gte" then
+        if gte_gates[g.metric] == nil or g.value > gte_gates[g.metric] then
+          gte_gates[g.metric] = g.value
+        end
+      elseif g.op == "lte" then
+        if lte_gates[g.metric] == nil or g.value < lte_gates[g.metric] then
+          lte_gates[g.metric] = g.value
+        end
+      end
+    end
+  end
+  return gte_gates, lte_gates
+end
+
+local function check_prop_supported(planet_name, entry, seed, prop_name)
+  if entry.prop_support[prop_name] ~= nil then
+    return entry.prop_support[prop_name]
+  end
+  local ok, res = pcall(function()
+    local r = calc_props_on_s1(planet_name, entry, seed, { prop_name }, { { 0, 0 } })
+    return r ~= nil and r[prop_name] ~= nil
+  end)
+  local supported = ok and res
+  entry.prop_support[prop_name] = supported
+  return supported
+end
+
+local function prescreen_seed_noise(seed, cache_key, base_mgs, min_enc, gte_gates, lte_gates, active_planet_set, nauvis_chunk_radius, offworld_chunk_radius)
+  -- Stage 1A: Nauvis elevation, enclosure, oil patch & starter ore noise
+  if not active_planet_set or active_planet_set["nauvis"] then
+    local n_entry = get_cached_planet_mgs(cache_key, "nauvis", base_mgs)
+    local props = calc_props_on_s1("nauvis", n_entry, seed, { "elevation" }, STAGE1_POINTS)
     local elev = props["elevation"]
-    safe_delete_surface(s)
-
     if elev then
       local inner_land = 0
       for i = 1, STAGE1_INNER_COUNT do
-        if (elev[i] or 0) > 0 then
-          inner_land = inner_land + 1
-        end
+        if (elev[i] or 0) > 0 then inner_land = inner_land + 1 end
+      end
+      if (inner_land / STAGE1_INNER_COUNT) < 0.12 then
+        return false, "nauvis_flooded_spawn"
       end
 
-      local blocked_angles = 0
-      local idx = STAGE1_INNER_COUNT + 1
-      for _ = 1, STAGE1_RING_ANGLES do
-        local e1 = elev[idx] or 0
-        local e2 = elev[idx + 1] or 0
-        idx = idx + 2
-        if e1 <= 0 or e2 <= 0 then
-          blocked_angles = blocked_angles + 1
+      local req_enc = math.max(min_enc or 0, gte_gates["nauvis_enclosure"] or 0)
+      if (lte_gates["nauvis_wall_tiles"] or 9999) <= 110 then
+        req_enc = math.max(req_enc, 0.45)
+      end
+      if req_enc > 0 then
+        local blocked_angles = 0
+        local idx = STAGE1_INNER_COUNT + 1
+        for _ = 1, STAGE1_RING_ANGLES do
+          local e1 = elev[idx] or 0
+          local e2 = elev[idx + 1] or 0
+          local e3 = elev[idx + 2] or 0
+          idx = idx + 3
+          if e1 <= 0 or e2 <= 0 or e3 <= 0 then
+            blocked_angles = blocked_angles + 1
+          end
+        end
+        local ring_enc = blocked_angles / STAGE1_RING_ANGLES
+        if ring_enc < math.max(0, req_enc - 0.25) then
+          return false, "nauvis_enclosure"
         end
       end
+    end
 
-      local inner_ratio = inner_land / STAGE1_INNER_COUNT
-      local ring_enc = blocked_angles / STAGE1_RING_ANGLES
-      if inner_ratio >= 0.15 and ring_enc >= min_enc then
-        passed[#passed + 1] = seed
+    local need_land = (gte_gates["nauvis_land_ratio"] ~= nil)
+    local need_oil = ((gte_gates["nauvis_oil_yield_pct"] or 0) >= 250) or ((lte_gates["nauvis_oil_dist"] or 9999) < 420)
+    local need_iron = ((lte_gates["nauvis_iron_dist"] or 9999) < 150)
+    local need_copper = ((lte_gates["nauvis_copper_dist"] or 9999) < 150)
+
+    if need_land or need_oil or need_iron or need_copper then
+      local prop_list = {}
+      local oil_prop = "default-crude-oil-patches"
+      if need_oil and not check_prop_supported("nauvis", n_entry, seed, oil_prop) then
+        need_oil = false
       end
-    else
+      if need_land or need_oil then prop_list[#prop_list + 1] = "elevation" end
+      if need_oil then prop_list[#prop_list + 1] = oil_prop end
+      if need_iron then prop_list[#prop_list + 1] = "entity:iron-ore:probability" end
+      if need_copper then prop_list[#prop_list + 1] = "entity:copper-ore:probability" end
+
+      if #prop_list > 0 then
+        local n_grid = get_nauvis_s1_grid((nauvis_chunk_radius or 7) * 32)
+        local ok_ng, n_props = pcall(function()
+          return calc_props_on_s1("nauvis", n_entry, seed, prop_list, n_grid.pts)
+        end)
+        if ok_ng and n_props then
+          local ng_elev = n_props["elevation"]
+          local ng_dists = n_grid.dists
+          local total_pts = #n_grid.pts
+
+          if need_land and ng_elev then
+            local land_cnt = 0
+            for i = 1, total_pts do
+              if (ng_elev[i] or 0) > 0 then land_cnt = land_cnt + 1 end
+            end
+            if (land_cnt / total_pts) < (gte_gates["nauvis_land_ratio"] - 0.08) then
+              return false, "nauvis_land_ratio"
+            end
+          end
+
+          if need_oil and n_props[oil_prop] then
+            local dp = n_props[oil_prop]
+            local oil_hits = 0
+            local min_oil_d = 9999
+            for i = 1, total_pts do
+              if (dp[i] or 0) > 0 and (not ng_elev or (ng_elev[i] or 0) > 0) then
+                oil_hits = oil_hits + 1
+                if ng_dists[i] < min_oil_d then min_oil_d = ng_dists[i] end
+              end
+            end
+            if (gte_gates["nauvis_oil_yield_pct"] or 0) >= 250 and oil_hits == 0 then
+              return false, "nauvis_oil_none"
+            end
+            if lte_gates["nauvis_oil_dist"] and min_oil_d > (lte_gates["nauvis_oil_dist"] + 28) then
+              return false, "nauvis_oil_dist"
+            end
+          end
+
+          if need_iron and n_props["entity:iron-ore:probability"] then
+            local ip = n_props["entity:iron-ore:probability"]
+            local min_d = 9999
+            for i = 1, total_pts do
+              if (ip[i] or 0) > 0 and ng_dists[i] < min_d then min_d = ng_dists[i] end
+            end
+            if min_d > (lte_gates["nauvis_iron_dist"] + 20) then
+              return false, "nauvis_iron_dist"
+            end
+          end
+
+          if need_copper and n_props["entity:copper-ore:probability"] then
+            local cp = n_props["entity:copper-ore:probability"]
+            local min_d = 9999
+            for i = 1, total_pts do
+              if (cp[i] or 0) > 0 and ng_dists[i] < min_d then min_d = ng_dists[i] end
+            end
+            if min_d > (lte_gates["nauvis_copper_dist"] + 20) then
+              return false, "nauvis_copper_dist"
+            end
+          end
+        end
+      end
+    end
+  end
+
+  -- Stage 1B: Lazy Off-World Noise Gates (only evaluate planets that have active Hard Gates)
+  local ow_grid = get_offworld_s1_grid((offworld_chunk_radius or 6) * 32)
+  local ow_pts = ow_grid.pts
+  local ow_cell_area = ow_grid.cell_area
+
+  if (not active_planet_set or active_planet_set["fulgora"]) and game.planets["fulgora"] then
+    local f_max_gate = gte_gates["fulgora_max_island"] or 0
+    local f_rail_gate = gte_gates["fulgora_rail_area"] or 0
+    if f_max_gate >= 1500 or f_rail_gate >= 3000 then
+      local f_entry = get_cached_planet_mgs(cache_key, "fulgora", base_mgs)
+      local ok_f, fp = pcall(function()
+        return calc_props_on_s1("fulgora", f_entry, seed, { "tile:oil-ocean-deep:probability", "tile:oil-ocean-shallow:probability" }, ow_pts)
+      end)
+      if ok_f and fp then
+        local deep = fp["tile:oil-ocean-deep:probability"]
+        local shallow = fp["tile:oil-ocean-shallow:probability"]
+        if deep and shallow then
+          local dry_pts = 0
+          for i = 1, #ow_pts do
+            if (deep[i] or 0) <= 0 and (shallow[i] or 0) <= 0 then
+              dry_pts = dry_pts + 1
+            end
+          end
+          local est_area = dry_pts * ow_cell_area
+          local req_area = math.max(f_max_gate * 0.45, f_rail_gate * 0.35)
+          if est_area < req_area then
+            return false, "fulgora_area"
+          end
+        end
+      end
+    end
+  end
+
+  if (not active_planet_set or active_planet_set["gleba"]) and game.planets["gleba"] then
+    local g_marsh_gate = lte_gates["gleba_marsh_dist"]
+    if g_marsh_gate and g_marsh_gate < 300 then
+      local g_entry = get_cached_planet_mgs(cache_key, "gleba", base_mgs)
+      local ok_g, gp = pcall(function()
+        return calc_props_on_s1("gleba", g_entry, seed, {
+          "tile:natural-yumako-soil:probability",
+          "tile:wetland-yumako:probability",
+          "tile:natural-jellynut-soil:probability",
+          "tile:wetland-jellynut:probability"
+        }, ow_pts)
+      end)
+      if ok_g and gp then
+        local ny = gp["tile:natural-yumako-soil:probability"]
+        local wy = gp["tile:wetland-yumako:probability"]
+        local nj = gp["tile:natural-jellynut-soil:probability"]
+        local wj = gp["tile:wetland-jellynut:probability"]
+        if ny and wy and nj and wj then
+          local y_pts = {}
+          local j_pts = {}
+          for i = 1, #ow_pts do
+            if (ny[i] or 0) > 0 or (wy[i] or 0) > 0 then
+              y_pts[#y_pts + 1] = ow_pts[i]
+            end
+            if (nj[i] or 0) > 0 or (wj[i] or 0) > 0 then
+              j_pts[#j_pts + 1] = ow_pts[i]
+            end
+          end
+          if #y_pts == 0 or #j_pts == 0 then
+            return false, "gleba_missing_marsh"
+          end
+          local best_sq = 1e12
+          for _, yp in ipairs(y_pts) do
+            for _, jp in ipairs(j_pts) do
+              local dx = jp[1] - yp[1]
+              local dy = jp[2] - yp[2]
+              local d2 = dx * dx + dy * dy
+              if d2 < best_sq then best_sq = d2 end
+            end
+          end
+          if math.sqrt(best_sq) > (g_marsh_gate + 55) then
+            return false, "gleba_marsh_dist"
+          end
+        end
+      end
+    end
+  end
+
+  if (not active_planet_set or active_planet_set["vulcanus"]) and game.planets["vulcanus"] then
+    local v_safe_gate = gte_gates["vulcanus_safe_area"] or 0
+    if v_safe_gate >= 2500 then
+      local v_entry = get_cached_planet_mgs(cache_key, "vulcanus", base_mgs)
+      local ok_v, vp = pcall(function()
+        return calc_props_on_s1("vulcanus", v_entry, seed, { "tile:lava:probability", "tile:lava-hot:probability" }, ow_pts)
+      end)
+      if ok_v and vp then
+        local lv = vp["tile:lava:probability"]
+        local lh = vp["tile:lava-hot:probability"]
+        if lv and lh then
+          local non_lava = 0
+          for i = 1, #ow_pts do
+            if (lv[i] or 0) <= 0 and (lh[i] or 0) <= 0 then
+              non_lava = non_lava + 1
+            end
+          end
+          if (non_lava * ow_cell_area) < (v_safe_gate * 0.55) then
+            return false, "vulcanus_safe_area"
+          end
+        end
+      end
+    end
+  end
+
+  if (not active_planet_set or active_planet_set["aquilo"]) and game.planets["aquilo"] then
+    local a_snow_gate = gte_gates["aquilo_snow_area"] or 0
+    if a_snow_gate >= 1000 then
+      local a_entry = get_cached_planet_mgs(cache_key, "aquilo", base_mgs)
+      local ok_a, ap = pcall(function()
+        return calc_props_on_s1("aquilo", a_entry, seed, { "tile:ammoniacal-ocean:probability" }, ow_pts)
+      end)
+      if ok_a and ap and ap["tile:ammoniacal-ocean:probability"] then
+        local oc = ap["tile:ammoniacal-ocean:probability"]
+        local ice_pts = 0
+        for i = 1, #ow_pts do
+          if (oc[i] or 0) <= 0 then ice_pts = ice_pts + 1 end
+        end
+        if (ice_pts * ow_cell_area) < (a_snow_gate * 0.45) then
+          return false, "aquilo_snow_area"
+        end
+      end
+    end
+  end
+
+  return true, nil
+end
+
+local function handle_stage1_prescreen(req)
+  local base_mgs, cache_key = get_base_mgs(req.map_gen_settings_json)
+  local seeds = req.seeds or {}
+  local min_enc = req.min_enclosure or 0
+  local gte_gates, lte_gates = parse_gates(req.gates)
+  local nauvis_radius = req.nauvis_chunk_radius or 7
+  local passed = {}
+
+  for _, seed in ipairs(seeds) do
+    local ok_pass = prescreen_seed_noise(seed, cache_key, base_mgs, min_enc, gte_gates, lte_gates, nil, nauvis_radius, 6)
+    if ok_pass then
       passed[#passed + 1] = seed
     end
   end
@@ -336,15 +725,112 @@ local function encode_pid_char(pid0)
   return string.char(code)
 end
 
-local function extract_surface(planet_name, base_mgs, target_seed, chunk_radius)
-  local mgs = merge_planet_mgs(planet_name, base_mgs, target_seed, true)
-  local surface = game.create_surface(next_surface_name(planet_name), mgs)
+local function extract_surface(planet_name, cache_key, base_mgs, target_seed, chunk_radius, tile_step, gte_gates, lte_gates)
+  local entry = get_cached_planet_mgs(cache_key, planet_name, base_mgs)
+  local tpl = entry.tpl
+  tpl.seed = (target_seed + entry.delta) % 4294967296
 
+  -- Bound Stage-2 surfaces to generated radius (+ territory safety margin for Vulcanus)
+  if entry.orig_width == 0 and entry.orig_height == 0 then
+    local pad_chunks = (planet_name == "vulcanus" or entry.has_territories) and 5 or 1
+    local bound = (chunk_radius + pad_chunks) * 64
+    tpl.width = bound
+    tpl.height = bound
+  else
+    tpl.width = entry.orig_width
+    tpl.height = entry.orig_height
+  end
+
+  local surface = game.create_surface(next_surface_name(planet_name), tpl)
   surface.request_to_generate_chunks({ 0, 0 }, chunk_radius)
   surface.force_generate_chunk_requests()
 
   local tile_radius = chunk_radius * 32
-  local step = 2
+  local area = { { -tile_radius, -tile_radius }, { tile_radius, tile_radius } }
+  local mfloor = math.floor
+
+  -- Extract resources FIRST (<2 ms) to enable instant In-Lua entity gate short-circuiting
+  local resources_packed = {}
+  local oil_sum = 0
+  local min_oil_sq = 1e12
+  local min_iron_sq = 1e12
+  local min_copper_sq = 1e12
+  local scrap_sum = 0
+
+  for _, ent in ipairs(surface.find_entities_filtered({ area = area, type = "resource" })) do
+    local rname = ent.name
+    local arr = resources_packed[rname]
+    if not arr then
+      arr = {}
+      resources_packed[rname] = arr
+    end
+    local pos = ent.position
+    local px = pos.x
+    local py = pos.y
+    local amt = ent.amount
+    local n = #arr
+    arr[n + 1] = mfloor(px)
+    arr[n + 2] = mfloor(py)
+    arr[n + 3] = amt
+
+    if gte_gates or lte_gates then
+      local d2 = px * px + py * py
+      if rname == "crude-oil" then
+        oil_sum = oil_sum + amt
+        if d2 < min_oil_sq then min_oil_sq = d2 end
+      elseif rname == "iron-ore" then
+        if d2 < min_iron_sq then min_iron_sq = d2 end
+      elseif rname == "copper-ore" then
+        if d2 < min_copper_sq then min_copper_sq = d2 end
+      elseif rname == "scrap" then
+        scrap_sum = scrap_sum + amt
+      end
+    end
+  end
+
+  if gte_gates and lte_gates then
+    if planet_name == "nauvis" then
+      local oil_gate = gte_gates["nauvis_oil_yield_pct"]
+      if oil_gate and (oil_sum / 3000) < oil_gate then
+        safe_delete_surface(surface)
+        return nil, "nauvis_oil_yield_pct"
+      end
+      local oil_dist_gate = lte_gates["nauvis_oil_dist"]
+      if oil_dist_gate and math.sqrt(min_oil_sq) > (oil_dist_gate + 4) then
+        safe_delete_surface(surface)
+        return nil, "nauvis_oil_dist"
+      end
+      local iron_gate = lte_gates["nauvis_iron_dist"]
+      if iron_gate and math.sqrt(min_iron_sq) > (iron_gate + 2) then
+        safe_delete_surface(surface)
+        return nil, "nauvis_iron_dist"
+      end
+      local copper_gate = lte_gates["nauvis_copper_dist"]
+      if copper_gate and math.sqrt(min_copper_sq) > (copper_gate + 2) then
+        safe_delete_surface(surface)
+        return nil, "nauvis_copper_dist"
+      end
+    elseif planet_name == "fulgora" then
+      local scrap_gate = gte_gates["fulgora_scrap_total"]
+      if scrap_gate and (scrap_sum / 1000) < scrap_gate then
+        safe_delete_surface(surface)
+        return nil, "fulgora_scrap_total"
+      end
+    end
+  end
+
+  local enemies = {}
+  for _, ent in ipairs(surface.find_entities_filtered({ area = area, type = { "unit-spawner", "turret" } })) do
+    if ent.force and ent.force.name == "enemy" then
+      enemies[#enemies + 1] = {
+        name = ent.name,
+        x = ent.position.x,
+        y = ent.position.y
+      }
+    end
+  end
+
+  local step = tile_step or 2
   local origin_x = -tile_radius
   local origin_y = -tile_radius
   local grid_size = math.floor((tile_radius * 2) / step)
@@ -359,6 +845,7 @@ local function extract_surface(planet_name, base_mgs, target_seed, chunk_radius)
   local tile_protos = prototypes.tile
   local get_tile = surface.get_tile
   local total_tile_pol_abs = 0
+  local walkable_cells = 0
 
   local tidx = 1
   for gy = 0, grid_size - 1 do
@@ -378,41 +865,24 @@ local function extract_surface(planet_name, base_mgs, target_seed, chunk_radius)
         palette_categories[pid] = meta.cat
         palette_pol_abs[pid] = meta.pol_abs
       end
+      local cat = palette_categories[pid]
+      if cat == 0 or cat >= 4 then
+        walkable_cells = walkable_cells + 1
+      end
       tile_chars[tidx] = encode_pid_char(pid - 1)
       total_tile_pol_abs = total_tile_pol_abs + palette_pol_abs[pid] * (step * step)
       tidx = tidx + 1
     end
   end
+
+  if planet_name == "nauvis" and gte_gates and gte_gates["nauvis_land_ratio"] then
+    if total_cells > 0 and (walkable_cells / total_cells) < (gte_gates["nauvis_land_ratio"] - 0.03) then
+      safe_delete_surface(surface)
+      return nil, "nauvis_land_ratio"
+    end
+  end
+
   local tiles_packed = table.concat(tile_chars)
-
-  local area = { { -tile_radius, -tile_radius }, { tile_radius, tile_radius } }
-
-  local resources_packed = {}
-  local mfloor = math.floor
-  for _, ent in ipairs(surface.find_entities_filtered({ area = area, type = "resource" })) do
-    local rname = ent.name
-    local arr = resources_packed[rname]
-    if not arr then
-      arr = {}
-      resources_packed[rname] = arr
-    end
-    local pos = ent.position
-    local n = #arr
-    arr[n + 1] = mfloor(pos.x)
-    arr[n + 2] = mfloor(pos.y)
-    arr[n + 3] = ent.amount
-  end
-
-  local enemies = {}
-  for _, ent in ipairs(surface.find_entities_filtered({ area = area, type = { "unit-spawner", "turret" } })) do
-    if ent.force and ent.force.name == "enemy" then
-      enemies[#enemies + 1] = {
-        name = ent.name,
-        x = ent.position.x,
-        y = ent.position.y
-      }
-    end
-  end
 
   local cliffs = {}
   for _, ent in ipairs(surface.find_entities_filtered({ area = area, type = "cliff" })) do
@@ -433,67 +903,71 @@ local function extract_surface(planet_name, base_mgs, target_seed, chunk_radius)
     end
   end
 
-  -- Sample trees on all surfaces for canopy rendering, plus exact starter tree coords & pollution on Nauvis
-  local tree_counts = {}
-  for i = 1, total_cells do tree_counts[i] = 0 end
+  -- Sample trees on Nauvis always (needed for starter ore obstruction + pollution),
+  -- and on off-world planets only in crisp step <= 2 mode (visual canopy only)
   local starter_trees = nil
   local tree_pol_abs = 0
   local pollution_chunks = nil
-  local chunk_map = nil
+  local tree_packed = nil
 
-  if planet_name == "nauvis" then
-    starter_trees = {}
-    chunk_map = {}
-  end
-
-  for _, ent in ipairs(surface.find_entities_filtered({ area = area, type = "tree" })) do
-    local pos = ent.position
-    local tx = mfloor(pos.x)
-    local ty = mfloor(pos.y)
-    local gx = mfloor((tx - origin_x) / step)
-    local gy = mfloor((ty - origin_y) / step)
-    if gx >= 0 and gx < grid_size and gy >= 0 and gy < grid_size then
-      local cell = gy * grid_size + gx + 1
-      local cnt = tree_counts[cell]
-      if cnt < 9 then
-        tree_counts[cell] = cnt + 1
-      end
-    end
-
+  if planet_name == "nauvis" or step <= 2 then
+    local tree_counts = {}
+    for i = 1, total_cells do tree_counts[i] = 0 end
+    local chunk_map = nil
     if planet_name == "nauvis" then
-      if tx >= -210 and tx <= 210 and ty >= -210 and ty <= 210 then
-        local stn = #starter_trees
-        starter_trees[stn + 1] = tx
-        starter_trees[stn + 2] = ty
-      end
-      local em = ent.prototype.emissions_per_second
-      local pol = (em and em["pollution"]) or 0
-      if pol < 0 then
-        local abs_val = -pol
-        tree_pol_abs = tree_pol_abs + abs_val
-        local cx = mfloor(pos.x / 32)
-        local cy = mfloor(pos.y / 32)
-        local key = cx .. "," .. cy
-        local entry = chunk_map[key]
-        if not entry then
-          entry = { cx = cx, cy = cy, absorption = 0 }
-          chunk_map[key] = entry
+      starter_trees = {}
+      chunk_map = {}
+    end
+
+    for _, ent in ipairs(surface.find_entities_filtered({ area = area, type = "tree" })) do
+      local pos = ent.position
+      local tx = mfloor(pos.x)
+      local ty = mfloor(pos.y)
+      local gx = mfloor((tx - origin_x) / step)
+      local gy = mfloor((ty - origin_y) / step)
+      if gx >= 0 and gx < grid_size and gy >= 0 and gy < grid_size then
+        local cell = gy * grid_size + gx + 1
+        local cnt = tree_counts[cell]
+        if cnt < 9 then
+          tree_counts[cell] = cnt + 1
         end
-        entry.absorption = entry.absorption + abs_val
+      end
+
+      if planet_name == "nauvis" then
+        if tx >= -210 and tx <= 210 and ty >= -210 and ty <= 210 then
+          local stn = #starter_trees
+          starter_trees[stn + 1] = tx
+          starter_trees[stn + 2] = ty
+        end
+        local em = ent.prototype.emissions_per_second
+        local pol = (em and em["pollution"]) or 0
+        if pol < 0 then
+          local abs_val = -pol
+          tree_pol_abs = tree_pol_abs + abs_val
+          local cx = mfloor(pos.x / 32)
+          local cy = mfloor(pos.y / 32)
+          local key = cx .. "," .. cy
+          local entry_p = chunk_map[key]
+          if not entry_p then
+            entry_p = { cx = cx, cy = cy, absorption = 0 }
+            chunk_map[key] = entry_p
+          end
+          entry_p.absorption = entry_p.absorption + abs_val
+        end
       end
     end
-  end
 
-  local tree_chars = {}
-  for i = 1, total_cells do
-    tree_chars[i] = string.char(48 + tree_counts[i])
-  end
-  local tree_packed = table.concat(tree_chars)
+    local tree_chars = {}
+    for i = 1, total_cells do
+      tree_chars[i] = string.char(48 + tree_counts[i])
+    end
+    tree_packed = table.concat(tree_chars)
 
-  if chunk_map then
-    pollution_chunks = {}
-    for _, entry in pairs(chunk_map) do
-      pollution_chunks[#pollution_chunks + 1] = entry
+    if chunk_map then
+      pollution_chunks = {}
+      for _, entry_p in pairs(chunk_map) do
+        pollution_chunks[#pollution_chunks + 1] = entry_p
+      end
     end
   end
 
@@ -546,21 +1020,22 @@ local function extract_surface(planet_name, base_mgs, target_seed, chunk_radius)
     total_pollution_abs = total_tile_pol_abs + tree_pol_abs,
     pollution_chunks = pollution_chunks,
     territories = territories
-  }
+  }, nil
 end
 
 local function handle_stage2_extract(req)
-  local base_mgs = req.map_gen_settings_json and helpers.json_to_table(req.map_gen_settings_json) or mgs_to_table(game.default_map_gen_settings)
+  local base_mgs, cache_key = get_base_mgs(req.map_gen_settings_json)
   local target_seed = req.seed or 1
   local planets = req.planets or { "nauvis", "vulcanus", "fulgora", "gleba", "aquilo" }
-  local nauvis_radius = req.nauvis_chunk_radius or 8
-  local offworld_radius = req.offworld_chunk_radius or 7
+  local nauvis_radius = req.nauvis_chunk_radius or 7
+  local offworld_radius = req.offworld_chunk_radius or 6
+  local tile_step = req.tile_step or 2
 
   local surfaces = {}
   for _, p in ipairs(planets) do
     if p == "nauvis" or game.planets[p] ~= nil then
       local r = (p == "nauvis") and nauvis_radius or offworld_radius
-      surfaces[p] = extract_surface(p, base_mgs, target_seed, r)
+      surfaces[p] = extract_surface(p, cache_key, base_mgs, target_seed, r, tile_step, nil, nil)
     end
   end
 
@@ -571,7 +1046,91 @@ local function handle_stage2_extract(req)
   })
 end
 
+local function handle_scan_batch(req)
+  local base_mgs, cache_key = get_base_mgs(req.map_gen_settings_json)
+  local seeds = req.seeds or {}
+  local stage1_enabled = (req.stage1_enabled ~= false)
+  local min_enc = req.min_enclosure or 0
+  local gte_gates, lte_gates = parse_gates(req.gates)
+  local planets = req.planets or { "nauvis", "vulcanus", "fulgora", "gleba", "aquilo" }
+  local nauvis_radius = req.nauvis_chunk_radius or 7
+  local offworld_radius = req.offworld_chunk_radius or 6
+  local tile_step = req.tile_step or 4
+
+  local active_set = {}
+  local has_nauvis = false
+  local offworld_list = {}
+  for _, p in ipairs(planets) do
+    if p == "nauvis" then
+      has_nauvis = true
+      active_set[p] = true
+    elseif game.planets[p] ~= nil then
+      active_set[p] = true
+      offworld_list[#offworld_list + 1] = p
+    end
+  end
+
+  local tested = #seeds
+  local s1_passed = 0
+  local s2_early_rejected = 0
+  local candidates = {}
+
+  for _, seed in ipairs(seeds) do
+    local s1_ok = true
+    if stage1_enabled then
+      s1_ok = prescreen_seed_noise(seed, cache_key, base_mgs, min_enc, gte_gates, lte_gates, active_set, nauvis_radius, offworld_radius)
+    end
+
+    if s1_ok then
+      s1_passed = s1_passed + 1
+      local surfaces = {}
+      local early_fail = false
+
+      if has_nauvis then
+        local n_surf = extract_surface("nauvis", cache_key, base_mgs, seed, nauvis_radius, tile_step, gte_gates, lte_gates)
+        if not n_surf then
+          early_fail = true
+          s2_early_rejected = s2_early_rejected + 1
+        else
+          surfaces["nauvis"] = n_surf
+        end
+      end
+
+      if not early_fail then
+        for _, p in ipairs(offworld_list) do
+          local o_surf = extract_surface(p, cache_key, base_mgs, seed, offworld_radius, tile_step, gte_gates, lte_gates)
+          if not o_surf then
+            early_fail = true
+            s2_early_rejected = s2_early_rejected + 1
+            break
+          end
+          surfaces[p] = o_surf
+        end
+      end
+
+      if not early_fail then
+        candidates[#candidates + 1] = {
+          seed = seed,
+          surfaces = surfaces
+        }
+      end
+    end
+  end
+
+  write_result(req.req_id, {
+    ok = true,
+    tested = tested,
+    s1_passed = s1_passed,
+    s2_early_rejected = s2_early_rejected,
+    candidates = candidates
+  })
+end
+
 commands.add_command("fsf", "Factorio Seed Finder RPC", function(cmd)
+  if game and game.speed < 100 then
+    game.speed = 100
+  end
+
   if not cmd.parameter or cmd.parameter == "" then
     rcon.print('{"ok":false,"error":"empty parameter"}')
     return
@@ -597,6 +1156,8 @@ commands.add_command("fsf", "Factorio Seed Finder RPC", function(cmd)
       handle_stage1_prescreen(req)
     elseif op == "stage2_extract" then
       handle_stage2_extract(req)
+    elseif op == "scan_batch" then
+      handle_scan_batch(req)
     else
       write_result(req.req_id, { ok = false, error = "unknown op: " .. tostring(op) })
     end

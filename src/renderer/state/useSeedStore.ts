@@ -86,7 +86,7 @@ export const useSeedStore = create<SeedStoreState>((set) => ({
   install: null,
   settings: {
     factorioPath: '',
-    workerCount: 4,
+    workerCount: 8,
     useCustomMods: false,
     customModsPath: '',
     nauvisChunkRadius: 7,

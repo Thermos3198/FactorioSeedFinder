@@ -14,6 +14,10 @@ export default defineConfig({
     },
     build: {
       rollupOptions: {
+        input: {
+          index: resolve('src/main/index.ts'),
+          analysisWorker: resolve('src/main/spatial/analysisWorker.ts')
+        },
         external: ['electron', /^node:/]
       }
     }

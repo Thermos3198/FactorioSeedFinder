@@ -145,12 +145,12 @@ export const ScannerPanel: React.FC<ScannerPanelProps> = ({ onProfileApplied }) 
           <input
             type="number"
             min={1}
-            max={12}
+            max={16}
             className="fsf-input"
             style={{ width: 46, padding: '2px 5px', fontFamily: 'var(--font-plex-mono)' }}
             value={settings.workerCount}
             onChange={(e) => {
-              const wc = Math.max(1, Math.min(12, Number(e.target.value) || 1));
+              const wc = Math.max(1, Math.min(16, Number(e.target.value) || 1));
               const next = { ...settings, workerCount: wc };
               setSettings(next);
               void window.fsfApi.saveSettings({ workerCount: wc });
@@ -260,7 +260,7 @@ export const ScannerPanel: React.FC<ScannerPanelProps> = ({ onProfileApplied }) 
         style={{
           padding: '5px 7px',
           display: 'grid',
-          gridTemplateColumns: 'repeat(3, 1fr)',
+          gridTemplateColumns: 'repeat(4, 1fr)',
           gap: 4,
           fontFamily: 'var(--font-plex-mono)',
           fontSize: 10
@@ -271,7 +271,11 @@ export const ScannerPanel: React.FC<ScannerPanelProps> = ({ onProfileApplied }) 
           <strong>{scanProgress.seedsTested}</strong>
         </div>
         <div>
-          <span style={{ color: 'var(--muted)' }}>S2 </span>
+          <span style={{ color: 'var(--muted)' }}>S1 </span>
+          <strong>{scanProgress.s1PassRatePct}%</strong>
+        </div>
+        <div>
+          <span style={{ color: 'var(--muted)' }}>MATCHED </span>
           <strong>{scanProgress.seedsScoredS2}</strong>
         </div>
         <div>

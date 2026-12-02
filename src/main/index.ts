@@ -35,7 +35,7 @@ let coordinator: ScanCoordinator;
 let cachedInstall: Awaited<ReturnType<typeof autoDetectFactorio>> | null = null;
 
 function getDefaultSettings(): AppSettingsState {
-  const cpuWorkers = Math.max(1, Math.min(4, Math.floor(os.cpus().length / 2)));
+  const cpuWorkers = Math.max(2, Math.min(8, Math.floor(os.cpus().length / 2)));
   return {
     factorioPath: cachedInstall?.executablePath ?? '',
     workerCount: cpuWorkers,
@@ -402,8 +402,9 @@ function registerIpcHandlers(): void {
     const record = db.getSeedRecord(presetId, seed);
     if (!record) return null;
     let previews = db.getSeedPreviews(presetId, seed);
-    const missing = CORE_PLANETS.filter((p) => !previews[p]);
-    if (missing.length > 0 && cachedInstall?.found) {
+    const scales = db.getSeedPreviewScales(presetId, seed);
+    const toUpgrade = CORE_PLANETS.filter((p) => !previews[p] || (scales[p] ?? 4) > 2);
+    if (toUpgrade.length > 0 && cachedInstall?.found) {
       try {
         const settings = loadSettings();
         const preset = db.getPreset(presetId);
@@ -418,15 +419,16 @@ function registerIpcHandlers(): void {
         const extraSurfaces = await worker.stage2Extract({
           seed,
           mapGenSettingsJson: preset?.mapGenJson ?? '{}',
-          planets: missing,
+          planets: toUpgrade,
           nauvisChunkRadius: settings.nauvisChunkRadius,
-          offworldChunkRadius: settings.offworldChunkRadius
+          offworldChunkRadius: settings.offworldChunkRadius,
+          tileStep: 2
         });
         const analyzed = analyzeAllExtractedSurfaces(extraSurfaces);
         previews = { ...previews, ...analyzed.previews };
         const mergedMetrics = { ...record.metrics };
         for (const [k, v] of Object.entries(analyzed.metrics)) {
-          if (missing.some((p) => k.startsWith(`${p}_`))) {
+          if (toUpgrade.some((p) => k.startsWith(`${p}_`) && typeof (mergedMetrics as Record<string, unknown>)[k] !== 'number')) {
             (mergedMetrics as Record<string, unknown>)[k] = v;
           }
         }
@@ -524,7 +526,7 @@ app.on('before-quit', (e) => {
   e.preventDefault();
   void (async () => {
     try {
-      await coordinator?.stopScan();
+      await coordinator?.shutdown();
       await workerPool?.stopAll();
       db?.close();
     } finally {

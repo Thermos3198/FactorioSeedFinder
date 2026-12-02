@@ -1,132 +1,32 @@
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
-import { deflateSync, inflateSync } from 'node:zlib';
 import { scoreSeed } from '../../shared/scoring/evaluator';
 import type {
-  PlanetId,
   ScoringProfile,
   SeedMetrics,
   SeedRecord,
   SurfacePreviewData
 } from '../../shared/types/telemetry';
+import type { SerializedPreviewBlob } from '../spatial/analysisWorker';
+import { deserializePreview, serializePreview } from '../spatial/previewCodec';
 
-interface SerializedSurfacePreview {
-  surfaceName: PlanetId;
-  width: number;
-  height: number;
-  scale: number;
-  originX: number;
-  originY: number;
-  palette: string[];
-  paletteColors: number[];
-  paletteCategories: number[];
-  tilesB64: string;
-  treeTilesB64?: string;
-  resourcePalette?: string[];
-  resourceTilesB64?: string;
-  clusters: SurfacePreviewData['clusters'];
-  enemies: SurfacePreviewData['enemies'];
-  cliffs: SurfacePreviewData['cliffs'];
-  landmarks: SurfacePreviewData['landmarks'];
-  overlay: Record<string, unknown>;
-}
-
-function serializePreview(p: SurfacePreviewData): Buffer {
-  const overlayObj: Record<string, unknown> = { ...p.overlay };
-  if (p.overlay.choke) {
-    overlayObj.choke = {
-      ...p.overlay.choke,
-      interiorMask: p.overlay.choke.interiorMask
-        ? Buffer.from(p.overlay.choke.interiorMask).toString('base64')
-        : undefined
-    };
-  }
-  if (p.overlay.safePlateauMask) {
-    overlayObj.safePlateauMask = Buffer.from(p.overlay.safePlateauMask).toString('base64');
-  }
-  if (p.overlay.fulgoraRailMask) {
-    overlayObj.fulgoraRailMask = Buffer.from(p.overlay.fulgoraRailMask).toString('base64');
-  }
-
-  const rt = p.resourceTiles;
-  const payload: SerializedSurfacePreview = {
-    surfaceName: p.surfaceName,
-    width: p.grid.width,
-    height: p.grid.height,
-    scale: p.grid.scale,
-    originX: p.grid.originX,
-    originY: p.grid.originY,
-    palette: p.grid.palette,
-    paletteColors: p.grid.paletteColors,
-    paletteCategories: p.grid.paletteCategories,
-    tilesB64: Buffer.from(p.grid.tiles).toString('base64'),
-    treeTilesB64: p.grid.treeTiles ? Buffer.from(p.grid.treeTiles).toString('base64') : undefined,
-    resourcePalette: p.resourcePalette,
-    resourceTilesB64: rt ? Buffer.from(rt.buffer, rt.byteOffset, rt.byteLength).toString('base64') : undefined,
-    clusters: p.clusters,
-    enemies: p.enemies,
-    cliffs: p.cliffs,
-    landmarks: p.landmarks,
-    overlay: overlayObj
-  };
-  return deflateSync(Buffer.from(JSON.stringify(payload), 'utf8'), { level: 1 });
-}
-
-function deserializePreview(blob: Uint8Array): SurfacePreviewData {
-  const json = inflateSync(blob).toString('utf8');
-  const raw = JSON.parse(json) as SerializedSurfacePreview;
-  const overlay = raw.overlay as Record<string, unknown>;
-
-  if (overlay.choke && typeof overlay.choke === 'object') {
-    const choke = overlay.choke as Record<string, unknown>;
-    if (typeof choke.interiorMask === 'string') {
-      choke.interiorMask = new Uint8Array(Buffer.from(choke.interiorMask, 'base64'));
-    }
-  }
-  if (typeof overlay.safePlateauMask === 'string') {
-    overlay.safePlateauMask = new Uint8Array(Buffer.from(overlay.safePlateauMask, 'base64'));
-  }
-  if (typeof overlay.fulgoraRailMask === 'string') {
-    overlay.fulgoraRailMask = new Uint8Array(Buffer.from(overlay.fulgoraRailMask, 'base64'));
-  }
-
-  let resourceTiles: Int16Array | undefined;
-  if (typeof raw.resourceTilesB64 === 'string') {
-    const buf = Buffer.from(raw.resourceTilesB64, 'base64');
-    const aligned = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-    resourceTiles = new Int16Array(aligned);
-  }
-
-  return {
-    surfaceName: raw.surfaceName,
-    grid: {
-      surfaceName: raw.surfaceName,
-      width: raw.width,
-      height: raw.height,
-      scale: raw.scale,
-      originX: raw.originX,
-      originY: raw.originY,
-      palette: raw.palette,
-      paletteColors: raw.paletteColors,
-      paletteCategories: raw.paletteCategories,
-      tiles: new Uint8Array(Buffer.from(raw.tilesB64, 'base64')),
-      treeTiles: typeof raw.treeTilesB64 === 'string'
-        ? new Uint8Array(Buffer.from(raw.treeTilesB64, 'base64'))
-        : undefined
-    },
-    clusters: raw.clusters,
-    resourcePalette: raw.resourcePalette,
-    resourceTiles,
-    enemies: raw.enemies,
-    cliffs: raw.cliffs,
-    landmarks: raw.landmarks,
-    overlay: overlay as SurfacePreviewData['overlay']
-  };
+export interface ScanJobCheckpoint {
+  id: string;
+  presetId: string;
+  seedStart: number;
+  seedEnd: number;
+  cursorSeed: number;
+  status: string;
+  seedsTested: number;
+  seedsPassedS1: number;
+  seedsScoredS2: number;
+  configJson: string;
 }
 
 export class SeedDatabaseStore {
   private db: DatabaseSync;
   private stmtUpsertSeed: StatementSync;
   private stmtUpsertPreview: StatementSync;
+  private stmtUpsertJob: StatementSync;
 
   constructor(dbPath: string) {
     this.db = new DatabaseSync(dbPath);
@@ -185,6 +85,7 @@ export class SeedDatabaseStore {
         preset_id TEXT NOT NULL,
         seed INTEGER NOT NULL,
         surface_name TEXT NOT NULL,
+        scale INTEGER NOT NULL DEFAULT 2,
         blob BLOB NOT NULL,
         PRIMARY KEY (preset_id, seed, surface_name)
       );
@@ -194,6 +95,13 @@ export class SeedDatabaseStore {
         value TEXT NOT NULL
       );
     `);
+
+    // Migrate existing user DBs created before the `scale` column existed
+    try {
+      this.db.exec('ALTER TABLE seed_previews ADD COLUMN scale INTEGER NOT NULL DEFAULT 2');
+    } catch {
+      // Column already exists
+    }
 
     this.stmtUpsertSeed = this.db.prepare(`
       INSERT INTO seeds (
@@ -211,10 +119,29 @@ export class SeedDatabaseStore {
         discovered_at = excluded.discovered_at
     `);
 
+    // Keep crisp step<=2 blobs from ever being downgraded by coarser step=4 scan blobs
     this.stmtUpsertPreview = this.db.prepare(`
-      INSERT INTO seed_previews (preset_id, seed, surface_name, blob)
-      VALUES (?, ?, ?, ?)
-      ON CONFLICT(preset_id, seed, surface_name) DO UPDATE SET blob = excluded.blob
+      INSERT INTO seed_previews (preset_id, seed, surface_name, scale, blob)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(preset_id, seed, surface_name) DO UPDATE SET
+        blob = excluded.blob,
+        scale = excluded.scale
+      WHERE excluded.scale <= seed_previews.scale
+    `);
+
+    this.stmtUpsertJob = this.db.prepare(`
+      INSERT INTO scan_jobs (
+        id, preset_id, seed_start, seed_end, cursor_seed, status,
+        seeds_tested, seeds_passed_s1, seeds_scored_s2, config_json, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        cursor_seed = excluded.cursor_seed,
+        status = excluded.status,
+        seeds_tested = excluded.seeds_tested,
+        seeds_passed_s1 = excluded.seeds_passed_s1,
+        seeds_scored_s2 = excluded.seeds_scored_s2,
+        config_json = excluded.config_json,
+        updated_at = excluded.updated_at
     `);
   }
 
@@ -278,32 +205,8 @@ export class SeedDatabaseStore {
     };
   }
 
-  saveScanJob(job: {
-    id: string;
-    presetId: string;
-    seedStart: number;
-    seedEnd: number;
-    cursorSeed: number;
-    status: string;
-    seedsTested: number;
-    seedsPassedS1: number;
-    seedsScoredS2: number;
-    configJson: string;
-  }): void {
-    this.db.prepare(`
-      INSERT INTO scan_jobs (
-        id, preset_id, seed_start, seed_end, cursor_seed, status,
-        seeds_tested, seeds_passed_s1, seeds_scored_s2, config_json, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET
-        cursor_seed = excluded.cursor_seed,
-        status = excluded.status,
-        seeds_tested = excluded.seeds_tested,
-        seeds_passed_s1 = excluded.seeds_passed_s1,
-        seeds_scored_s2 = excluded.seeds_scored_s2,
-        config_json = excluded.config_json,
-        updated_at = excluded.updated_at
-    `).run(
+  saveScanJob(job: ScanJobCheckpoint): void {
+    this.stmtUpsertJob.run(
       job.id,
       job.presetId,
       job.seedStart,
@@ -367,8 +270,47 @@ export class SeedDatabaseStore {
       if (previews) {
         for (const [surfaceName, preview] of Object.entries(previews)) {
           const blob = serializePreview(preview);
-          this.stmtUpsertPreview.run(record.presetId, record.seed, surfaceName, blob);
+          this.stmtUpsertPreview.run(record.presetId, record.seed, surfaceName, preview.grid.scale, blob);
         }
+      }
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  savePrecompressedBatch(
+    items: Array<{ record: SeedRecord; previewBlobs?: Record<string, SerializedPreviewBlob> }>,
+    jobCheckpoint?: ScanJobCheckpoint
+  ): void {
+    if (items.length === 0 && !jobCheckpoint) return;
+    this.db.exec('BEGIN');
+    try {
+      for (const item of items) {
+        const r = item.record;
+        this.stmtUpsertSeed.run(
+          r.presetId,
+          r.seed,
+          r.stageReached,
+          r.compositeScore,
+          r.gateCheck.passed ? 1 : 0,
+          JSON.stringify(r.axes),
+          JSON.stringify(r.gateCheck),
+          JSON.stringify(r.metrics),
+          r.exchangeString ?? null,
+          r.presetId,
+          r.seed,
+          r.discoveredAt
+        );
+        if (item.previewBlobs) {
+          for (const [surfaceName, pb] of Object.entries(item.previewBlobs)) {
+            this.stmtUpsertPreview.run(r.presetId, r.seed, surfaceName, pb.scale, pb.blob);
+          }
+        }
+      }
+      if (jobCheckpoint) {
+        this.saveScanJob(jobCheckpoint);
       }
       this.db.exec('COMMIT');
     } catch (err) {
@@ -434,6 +376,17 @@ export class SeedDatabaseStore {
       .prepare('SELECT * FROM seeds WHERE preset_id = ? AND seed = ?')
       .get(presetId, seed) as Record<string, unknown> | undefined;
     return row ? this.rowToSeedRecord(row) : null;
+  }
+
+  getSeedPreviewScales(presetId: string, seed: number): Record<string, number> {
+    const rows = this.db
+      .prepare('SELECT surface_name, scale FROM seed_previews WHERE preset_id = ? AND seed = ?')
+      .all(presetId, seed) as Array<{ surface_name: string; scale: number }>;
+    const out: Record<string, number> = {};
+    for (const row of rows) {
+      out[row.surface_name] = Number(row.scale);
+    }
+    return out;
   }
 
   getSeedPreviews(presetId: string, seed: number): Record<string, SurfacePreviewData> {

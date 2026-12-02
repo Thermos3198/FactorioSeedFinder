@@ -28,7 +28,7 @@ export class FactorioWorkerPool {
   }
 
   async ensureStarted(config: PoolConfig): Promise<void> {
-    const count = Math.max(1, Math.min(12, Math.floor(config.workerCount)));
+    const count = Math.max(1, Math.min(16, Math.floor(config.workerCount)));
     const sig = JSON.stringify({
       exe: config.executablePath,
       data: config.factorioDataPath,
@@ -76,7 +76,11 @@ export class FactorioWorkerPool {
   async acquirePrimaryWorker(config: PoolConfig): Promise<FactorioWorkerInstance> {
     await this.ensureStarted({ ...config, workerCount: Math.max(1, this.workers.length || config.workerCount) });
     const idle = this.workers.find((w) => w.isReady() && !w.isBusy());
-    return idle ?? this.workers[0];
+    if (idle) return idle;
+    const sorted = [...this.workers]
+      .filter((w) => w.isReady())
+      .sort((a, b) => a.getPendingRpcCount() - b.getPendingRpcCount());
+    return sorted[0] ?? this.workers[0];
   }
 
   async stopAll(): Promise<void> {

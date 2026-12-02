@@ -1,11 +1,11 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { RconClient } from './rconClient';
 import { stageWorkerEnvironment, type StagedWorkerPaths } from './modStager';
-import type { PlanetId } from '../../shared/types/telemetry';
+import type { PlanetId, ScoringGate } from '../../shared/types/telemetry';
 import type { WorkerRuntimeStatus } from '../../shared/types/ipc';
 
 export interface WorkerExtractedSurface {
@@ -30,6 +30,16 @@ export interface WorkerExtractedSurface {
   total_pollution_abs?: number;
   pollution_chunks?: Array<{ cx: number; cy: number; absorption: number }>;
   territories?: Array<{ id: number; unit_name: string; chunks: Array<[number, number]> }>;
+}
+
+export interface WorkerScanBatchResult {
+  tested: number;
+  s1_passed: number;
+  s2_early_rejected: number;
+  candidates: Array<{
+    seed: number;
+    surfaces: Record<PlanetId, WorkerExtractedSurface>;
+  }>;
 }
 
 export interface WorkerMetadataResult {
@@ -70,7 +80,6 @@ async function getFreeTcpPort(): Promise<number> {
 }
 
 async function getFreeUdpPort(): Promise<number> {
-  // Factorio game server binds UDP; pick high ephemeral port
   const tcpPort = await getFreeTcpPort();
   return Math.min(65000, Math.max(35000, tcpPort));
 }
@@ -83,7 +92,8 @@ export class FactorioWorkerInstance {
   private reqCounter = 0;
   private rconPort = 0;
   private rconPassword = 'fsf_probe_password';
-  private busy = false;
+  private activeRpcs = 0;
+  private rpcChain: Promise<unknown> = Promise.resolve();
   private status: WorkerRuntimeStatus;
   private onStatusChange?: (status: WorkerRuntimeStatus) => void;
 
@@ -98,7 +108,11 @@ export class FactorioWorkerInstance {
   }
 
   isBusy(): boolean {
-    return this.busy;
+    return this.activeRpcs > 0;
+  }
+
+  getPendingRpcCount(): number {
+    return this.activeRpcs;
   }
 
   isReady(): boolean {
@@ -133,7 +147,11 @@ export class FactorioWorkerInstance {
     const gamePort = await getFreeUdpPort();
     const cpuCount = Math.max(1, os.cpus().length);
     const totalWorkers = Math.max(1, opts.totalWorkers ?? 4);
-    const threadsPerWorker = Math.max(1, Math.min(4, Math.floor(cpuCount / totalWorkers)));
+    // force_generate_chunk_requests runs single-threaded per worker; cap threads during parallel scans to avoid OS thrashing
+    const threadsPerWorker =
+      totalWorkers >= 4
+        ? Math.max(1, Math.min(2, Math.floor(cpuCount / totalWorkers)))
+        : Math.max(1, Math.min(4, Math.floor(cpuCount / totalWorkers)));
 
     const args = [
       '--config',
@@ -215,7 +233,7 @@ export class FactorioWorkerInstance {
     this.setStatus({ state: 'idle', currentSeed: undefined, lastError: undefined });
   }
 
-  private async rpc<T>(op: string, payload: Record<string, unknown>, timeoutMs = 60000): Promise<T> {
+  private async rpcUnlocked<T>(op: string, payload: Record<string, unknown>, timeoutMs = 60000): Promise<T> {
     if (!this.staged || !this.rcon.isConnected()) {
       throw new Error(`Worker ${this.workerId} is not ready`);
     }
@@ -231,66 +249,66 @@ export class FactorioWorkerInstance {
       }
     }
 
-    // Factorio writes script-output synchronously during helpers.write_file
-    for (let attempt = 0; attempt < 25; attempt++) {
-      if (fs.existsSync(outFile)) {
-        const text = fs.readFileSync(outFile, 'utf8');
-        try {
-          fs.unlinkSync(outFile);
-        } catch {
-          // ignore cleanup failure
-        }
+    // Read asynchronously so the Electron event loop is never blocked during multi-worker scans
+    for (let attempt = 0; attempt < 30; attempt++) {
+      try {
+        const text = await fsp.readFile(outFile, 'utf8');
+        void fsp.unlink(outFile).catch(() => {});
         const data = JSON.parse(text) as T & { ok?: boolean; error?: string };
         if (data.ok === false) {
           throw new Error(data.error ?? `RPC ${op} reported failure`);
         }
         return data;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code === 'ENOENT') {
+          await new Promise((r) => setTimeout(r, 2));
+          continue;
+        }
+        throw err;
       }
-      await new Promise((r) => setTimeout(r, 4));
     }
 
     throw new Error(`Missing script-output file for ${op} (${reqId})`);
   }
 
+  private rpc<T>(op: string, payload: Record<string, unknown>, timeoutMs = 60000): Promise<T> {
+    this.activeRpcs++;
+    const next = this.rpcChain.then(
+      () => this.rpcUnlocked<T>(op, payload, timeoutMs),
+      () => this.rpcUnlocked<T>(op, payload, timeoutMs)
+    );
+    this.rpcChain = next.catch(() => {});
+    return next.finally(() => {
+      this.activeRpcs = Math.max(0, this.activeRpcs - 1);
+    });
+  }
+
   async getMetadata(): Promise<WorkerMetadataResult> {
-    this.busy = true;
-    try {
-      return await this.rpc<WorkerMetadataResult>('metadata', {});
-    } finally {
-      this.busy = false;
-    }
+    return this.rpc<WorkerMetadataResult>('metadata', {});
   }
 
   async parseExchangeString(exchangeString: string): Promise<WorkerParseExchangeResult> {
-    this.busy = true;
-    try {
-      return await this.rpc<WorkerParseExchangeResult>('parse_exchange', {
-        exchange_string: exchangeString
-      });
-    } finally {
-      this.busy = false;
-    }
+    return this.rpc<WorkerParseExchangeResult>('parse_exchange', {
+      exchange_string: exchangeString
+    });
   }
 
   async buildExchangeString(mapGenSettingsJson: string, seed: number): Promise<string> {
-    this.busy = true;
-    try {
-      const res = await this.rpc<{ ok: boolean; exchange_string: string }>('build_exchange', {
-        map_gen_settings_json: mapGenSettingsJson,
-        seed: seed >>> 0
-      });
-      return res.exchange_string;
-    } finally {
-      this.busy = false;
-    }
+    const res = await this.rpc<{ ok: boolean; exchange_string: string }>('build_exchange', {
+      map_gen_settings_json: mapGenSettingsJson,
+      seed: seed >>> 0
+    });
+    return res.exchange_string;
   }
 
   async stage1Prescreen(opts: {
     seeds: number[];
     mapGenSettingsJson: string;
     minEnclosure: number;
+    gates?: ScoringGate[];
+    nauvisChunkRadius?: number;
   }): Promise<number[]> {
-    this.busy = true;
     this.setStatus({ state: 'stage1', currentSeed: opts.seeds[0] });
     try {
       const res = await this.rpc<{ ok: boolean; passed_seeds: number[] }>(
@@ -298,14 +316,15 @@ export class FactorioWorkerInstance {
         {
           seeds: opts.seeds,
           map_gen_settings_json: opts.mapGenSettingsJson,
-          min_enclosure: opts.minEnclosure
+          min_enclosure: opts.minEnclosure,
+          gates: opts.gates,
+          nauvis_chunk_radius: opts.nauvisChunkRadius
         },
         90000
       );
       return Array.isArray(res.passed_seeds) ? res.passed_seeds : [];
     } finally {
-      this.busy = false;
-      if (this.status.state !== 'stopped') {
+      if (this.status.state !== 'stopped' && this.activeRpcs === 0) {
         this.setStatus({ state: 'idle', currentSeed: undefined });
       }
     }
@@ -317,8 +336,8 @@ export class FactorioWorkerInstance {
     planets: PlanetId[];
     nauvisChunkRadius: number;
     offworldChunkRadius: number;
+    tileStep?: number;
   }): Promise<Record<PlanetId, WorkerExtractedSurface>> {
-    this.busy = true;
     this.setStatus({ state: 'stage2', currentSeed: opts.seed });
     try {
       const res = await this.rpc<{ ok: boolean; surfaces: Record<PlanetId, WorkerExtractedSurface> }>(
@@ -328,14 +347,55 @@ export class FactorioWorkerInstance {
           map_gen_settings_json: opts.mapGenSettingsJson,
           planets: opts.planets,
           nauvis_chunk_radius: opts.nauvisChunkRadius,
-          offworld_chunk_radius: opts.offworldChunkRadius
+          offworld_chunk_radius: opts.offworldChunkRadius,
+          tile_step: opts.tileStep ?? 2
         },
         120000
       );
       return res.surfaces;
     } finally {
-      this.busy = false;
-      if (this.status.state !== 'stopped') {
+      if (this.status.state !== 'stopped' && this.activeRpcs === 0) {
+        this.setStatus({ state: 'idle', currentSeed: undefined });
+      }
+    }
+  }
+
+  async scanBatch(opts: {
+    seeds: number[];
+    mapGenSettingsJson: string;
+    stage1Enabled: boolean;
+    minEnclosure: number;
+    gates: ScoringGate[];
+    planets: PlanetId[];
+    nauvisChunkRadius: number;
+    offworldChunkRadius: number;
+    tileStep?: number;
+  }): Promise<WorkerScanBatchResult> {
+    this.setStatus({ state: opts.stage1Enabled ? 'stage1' : 'stage2', currentSeed: opts.seeds[0] });
+    try {
+      const res = await this.rpc<WorkerScanBatchResult & { ok: boolean }>(
+        'scan_batch',
+        {
+          seeds: opts.seeds,
+          map_gen_settings_json: opts.mapGenSettingsJson,
+          stage1_enabled: opts.stage1Enabled,
+          min_enclosure: opts.minEnclosure,
+          gates: opts.gates,
+          planets: opts.planets,
+          nauvis_chunk_radius: opts.nauvisChunkRadius,
+          offworld_chunk_radius: opts.offworldChunkRadius,
+          tile_step: opts.tileStep ?? 4
+        },
+        180000
+      );
+      return {
+        tested: res.tested ?? opts.seeds.length,
+        s1_passed: res.s1_passed ?? 0,
+        s2_early_rejected: res.s2_early_rejected ?? 0,
+        candidates: Array.isArray(res.candidates) ? res.candidates : []
+      };
+    } finally {
+      if (this.status.state !== 'stopped' && this.activeRpcs === 0) {
         this.setStatus({ state: 'idle', currentSeed: undefined });
       }
     }

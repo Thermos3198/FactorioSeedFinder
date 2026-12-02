@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SeedDatabaseStore } from '../src/main/db/sqliteStore';
+import { serializePreview } from '../src/main/spatial/previewCodec';
 import { BUILTIN_ARCHETYPES } from '../src/shared/scoring/archetypes';
 import { TileCategory, type SeedRecord, type SurfacePreviewData } from '../src/shared/types/telemetry';
 
@@ -165,6 +166,61 @@ describe('SQLite Seed Store & Instant Re-Ranker', () => {
     expect(top).toHaveLength(50);
     expect(top[0].metrics.nauvis_wall_tiles).toBeLessThanOrEqual(46);
     expect(dt).toBeLessThan(1500);
+    store.close();
+  });
+
+  it('tracks preview scale and prevents coarse step=4 writes from overwriting step=2 previews', () => {
+    const dbPath = path.join(os.tmpdir(), `fsf_scale_${Date.now()}.sqlite`);
+    tempFiles.push(dbPath);
+    const store = new SeedDatabaseStore(dbPath);
+
+    const makeGrid = (scale: number): SurfacePreviewData => ({
+      surfaceName: 'nauvis',
+      grid: {
+        surfaceName: 'nauvis',
+        width: 16,
+        height: 16,
+        scale,
+        originX: -16 * scale,
+        originY: -16 * scale,
+        palette: ['grass-1'],
+        paletteColors: [55, 83, 11],
+        paletteCategories: [TileCategory.BuildableLand],
+        tiles: new Uint8Array(16 * 16).fill(0)
+      },
+      clusters: [],
+      enemies: [],
+      cliffs: [],
+      landmarks: [],
+      overlay: {}
+    });
+
+    store.savePrecompressedBatch([
+      {
+        record: makeDummyRecord(999, 75),
+        previewBlobs: { nauvis: { scale: 4, blob: serializePreview(makeGrid(4)) } }
+      }
+    ]);
+    expect(store.getSeedPreviewScales('default', 999).nauvis).toBe(4);
+
+    // Upgrade to step=2
+    store.savePrecompressedBatch([
+      {
+        record: makeDummyRecord(999, 75),
+        previewBlobs: { nauvis: { scale: 2, blob: serializePreview(makeGrid(2)) } }
+      }
+    ]);
+    expect(store.getSeedPreviewScales('default', 999).nauvis).toBe(2);
+
+    // Coarser step=4 write must NOT downgrade stored step=2 preview
+    store.savePrecompressedBatch([
+      {
+        record: makeDummyRecord(999, 75),
+        previewBlobs: { nauvis: { scale: 4, blob: serializePreview(makeGrid(4)) } }
+      }
+    ]);
+    expect(store.getSeedPreviewScales('default', 999).nauvis).toBe(2);
+    expect(store.getSeedPreviews('default', 999).nauvis.grid.scale).toBe(2);
     store.close();
   });
 });
