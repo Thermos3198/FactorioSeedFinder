@@ -67,7 +67,29 @@ local function mgs_to_table(mgs)
   return out
 end
 
-local function merge_planet_mgs(planet_name, base_mgs, target_seed)
+local PLANET_SEED_DELTAS = nil
+
+local function get_planet_seed_delta(planet_name)
+  if planet_name == "nauvis" then return 0 end
+  if not PLANET_SEED_DELTAS then
+    PLANET_SEED_DELTAS = { nauvis = 0 }
+    local base_seed = game.default_map_gen_settings.seed
+    for name, pl in pairs(game.planets) do
+      if name ~= "nauvis" then
+        local had_surface = (pl.surface ~= nil)
+        local surf = pl.surface or pl.create_surface()
+        local p_seed = surf.map_gen_settings.seed
+        PLANET_SEED_DELTAS[name] = (p_seed - base_seed) % 4294967296
+        if not had_surface then
+          safe_delete_surface(surf)
+        end
+      end
+    end
+  end
+  return PLANET_SEED_DELTAS[planet_name] or 0
+end
+
+local function merge_planet_mgs(planet_name, base_mgs, target_seed, strip_decoratives)
   local planet = game.planets[planet_name]
   local mgs
   if planet and planet.prototype and planet.prototype.map_gen_settings then
@@ -96,7 +118,15 @@ local function merge_planet_mgs(planet_name, base_mgs, target_seed)
     end
   end
 
-  mgs.seed = target_seed
+  if strip_decoratives ~= false and type(mgs.autoplace_settings) == "table" then
+    mgs.autoplace_settings.decorative = {
+      treat_missing_as_default = false,
+      settings = {}
+    }
+  end
+
+  local delta = get_planet_seed_delta(planet_name)
+  mgs.seed = (target_seed + delta) % 4294967296
   return mgs
 end
 
@@ -230,17 +260,24 @@ local function handle_build_exchange(req)
   write_result(req.req_id, { ok = true, exchange_string = ex })
 end
 
--- Build reusable sparse polar ray points for Stage 1A native C++ noise probing
+-- Build reusable sparse inner + perimeter polar points for Stage 1A native C++ noise probing
 local STAGE1_POINTS = {}
+local STAGE1_INNER_COUNT = 16
+local STAGE1_RING_ANGLES = 36
 do
-  local radii = { 72, 128, 192, 256, 320 }
-  for deg = 0, 355, 10 do
+  for deg = 0, 315, 45 do
     local rad = deg * math.pi / 180
     local cos_a = math.cos(rad)
     local sin_a = math.sin(rad)
-    for _, r in ipairs(radii) do
-      STAGE1_POINTS[#STAGE1_POINTS + 1] = { cos_a * r, sin_a * r }
-    end
+    STAGE1_POINTS[#STAGE1_POINTS + 1] = { cos_a * 36, sin_a * 36 }
+    STAGE1_POINTS[#STAGE1_POINTS + 1] = { cos_a * 72, sin_a * 72 }
+  end
+  for deg = 0, 350, 10 do
+    local rad = deg * math.pi / 180
+    local cos_a = math.cos(rad)
+    local sin_a = math.sin(rad)
+    STAGE1_POINTS[#STAGE1_POINTS + 1] = { cos_a * 140, sin_a * 140 }
+    STAGE1_POINTS[#STAGE1_POINTS + 1] = { cos_a * 210, sin_a * 210 }
   end
 end
 
@@ -249,39 +286,36 @@ local function handle_stage1_prescreen(req)
   local seeds = req.seeds or {}
   local min_enc = req.min_enclosure or 0
   local passed = {}
-  local total_rays = 36
 
   for _, seed in ipairs(seeds) do
-    local mgs = merge_planet_mgs("nauvis", base_mgs, seed)
+    local mgs = merge_planet_mgs("nauvis", base_mgs, seed, true)
     local s = game.create_surface(next_surface_name("s1"), mgs)
     local props = s.calculate_tile_properties({ "elevation" }, STAGE1_POINTS)
     local elev = props["elevation"]
     safe_delete_surface(s)
 
     if elev then
-      local blocked_rays = 0
-      local land_hits = 0
-      local total_pts = #STAGE1_POINTS
-      local idx = 1
-      for _ = 1, total_rays do
-        local ray_blocked = false
-        for _ = 1, 5 do
-          local e = elev[idx] or 0
-          if e <= 0 then
-            ray_blocked = true
-          else
-            land_hits = land_hits + 1
-          end
-          idx = idx + 1
-        end
-        if ray_blocked then
-          blocked_rays = blocked_rays + 1
+      local inner_land = 0
+      for i = 1, STAGE1_INNER_COUNT do
+        if (elev[i] or 0) > 0 then
+          inner_land = inner_land + 1
         end
       end
-      local enc_est = blocked_rays / total_rays
-      local land_est = land_hits / total_pts
-      -- Reject completely flooded spawns or below-threshold enclosure estimates
-      if land_est >= 0.08 and enc_est >= min_enc then
+
+      local blocked_angles = 0
+      local idx = STAGE1_INNER_COUNT + 1
+      for _ = 1, STAGE1_RING_ANGLES do
+        local e1 = elev[idx] or 0
+        local e2 = elev[idx + 1] or 0
+        idx = idx + 2
+        if e1 <= 0 or e2 <= 0 then
+          blocked_angles = blocked_angles + 1
+        end
+      end
+
+      local inner_ratio = inner_land / STAGE1_INNER_COUNT
+      local ring_enc = blocked_angles / STAGE1_RING_ANGLES
+      if inner_ratio >= 0.15 and ring_enc >= min_enc then
         passed[#passed + 1] = seed
       end
     else
@@ -296,8 +330,14 @@ local function handle_stage1_prescreen(req)
   })
 end
 
+local function encode_pid_char(pid0)
+  if pid0 > 77 then pid0 = 0 end
+  local code = (pid0 >= 44) and (pid0 + 49) or (pid0 + 48)
+  return string.char(code)
+end
+
 local function extract_surface(planet_name, base_mgs, target_seed, chunk_radius)
-  local mgs = merge_planet_mgs(planet_name, base_mgs, target_seed)
+  local mgs = merge_planet_mgs(planet_name, base_mgs, target_seed, true)
   local surface = game.create_surface(next_surface_name(planet_name), mgs)
 
   surface.request_to_generate_chunks({ 0, 0 }, chunk_radius)
@@ -308,13 +348,14 @@ local function extract_surface(planet_name, base_mgs, target_seed, chunk_radius)
   local origin_x = -tile_radius
   local origin_y = -tile_radius
   local grid_size = math.floor((tile_radius * 2) / step)
+  local total_cells = grid_size * grid_size
 
   local palette = {}
   local palette_colors = {}
   local palette_categories = {}
   local palette_pol_abs = {}
   local name_to_pid = {}
-  local tiles = {}
+  local tile_chars = {}
   local tile_protos = prototypes.tile
   local get_tile = surface.get_tile
   local total_tile_pol_abs = 0
@@ -337,23 +378,29 @@ local function extract_surface(planet_name, base_mgs, target_seed, chunk_radius)
         palette_categories[pid] = meta.cat
         palette_pol_abs[pid] = meta.pol_abs
       end
-      -- 0-based palette index for JS Uint8Array
-      tiles[tidx] = pid - 1
+      tile_chars[tidx] = encode_pid_char(pid - 1)
       total_tile_pol_abs = total_tile_pol_abs + palette_pol_abs[pid] * (step * step)
       tidx = tidx + 1
     end
   end
+  local tiles_packed = table.concat(tile_chars)
 
   local area = { { -tile_radius, -tile_radius }, { tile_radius, tile_radius } }
 
-  local resources = {}
+  local resources_packed = {}
+  local mfloor = math.floor
   for _, ent in ipairs(surface.find_entities_filtered({ area = area, type = "resource" })) do
-    resources[#resources + 1] = {
-      name = ent.name,
-      x = ent.position.x,
-      y = ent.position.y,
-      amount = ent.amount
-    }
+    local rname = ent.name
+    local arr = resources_packed[rname]
+    if not arr then
+      arr = {}
+      resources_packed[rname] = arr
+    end
+    local pos = ent.position
+    local n = #arr
+    arr[n + 1] = mfloor(pos.x)
+    arr[n + 2] = mfloor(pos.y)
+    arr[n + 3] = ent.amount
   end
 
   local enemies = {}
@@ -386,19 +433,46 @@ local function extract_surface(planet_name, base_mgs, target_seed, chunk_radius)
     end
   end
 
+  -- Sample trees on all surfaces for canopy rendering, plus exact starter tree coords & pollution on Nauvis
+  local tree_counts = {}
+  for i = 1, total_cells do tree_counts[i] = 0 end
+  local starter_trees = nil
   local tree_pol_abs = 0
   local pollution_chunks = nil
+  local chunk_map = nil
+
   if planet_name == "nauvis" then
-    local chunk_map = {}
-    -- Base tile absorption per chunk approximated from sampled grid + exact tree absorption
-    for _, ent in ipairs(surface.find_entities_filtered({ area = area, type = "tree" })) do
+    starter_trees = {}
+    chunk_map = {}
+  end
+
+  for _, ent in ipairs(surface.find_entities_filtered({ area = area, type = "tree" })) do
+    local pos = ent.position
+    local tx = mfloor(pos.x)
+    local ty = mfloor(pos.y)
+    local gx = mfloor((tx - origin_x) / step)
+    local gy = mfloor((ty - origin_y) / step)
+    if gx >= 0 and gx < grid_size and gy >= 0 and gy < grid_size then
+      local cell = gy * grid_size + gx + 1
+      local cnt = tree_counts[cell]
+      if cnt < 9 then
+        tree_counts[cell] = cnt + 1
+      end
+    end
+
+    if planet_name == "nauvis" then
+      if tx >= -210 and tx <= 210 and ty >= -210 and ty <= 210 then
+        local stn = #starter_trees
+        starter_trees[stn + 1] = tx
+        starter_trees[stn + 2] = ty
+      end
       local em = ent.prototype.emissions_per_second
       local pol = (em and em["pollution"]) or 0
       if pol < 0 then
         local abs_val = -pol
         tree_pol_abs = tree_pol_abs + abs_val
-        local cx = math.floor(ent.position.x / 32)
-        local cy = math.floor(ent.position.y / 32)
+        local cx = mfloor(pos.x / 32)
+        local cy = mfloor(pos.y / 32)
         local key = cx .. "," .. cy
         local entry = chunk_map[key]
         if not entry then
@@ -408,6 +482,15 @@ local function extract_surface(planet_name, base_mgs, target_seed, chunk_radius)
         entry.absorption = entry.absorption + abs_val
       end
     end
+  end
+
+  local tree_chars = {}
+  for i = 1, total_cells do
+    tree_chars[i] = string.char(48 + tree_counts[i])
+  end
+  local tree_packed = table.concat(tree_chars)
+
+  if chunk_map then
     pollution_chunks = {}
     for _, entry in pairs(chunk_map) do
       pollution_chunks[#pollution_chunks + 1] = entry
@@ -453,8 +536,10 @@ local function extract_surface(planet_name, base_mgs, target_seed, chunk_radius)
     palette = palette,
     palette_colors = palette_colors,
     palette_categories = palette_categories,
-    tiles = tiles,
-    resources = resources,
+    tiles_packed = tiles_packed,
+    tree_packed = tree_packed,
+    starter_trees = starter_trees,
+    resources_packed = resources_packed,
     enemies = enemies,
     cliffs = cliffs,
     landmarks = landmarks,

@@ -102,6 +102,26 @@ export const METRIC_DEFINITIONS: MetricDefinition[] = [
     defaultIdeal: 120,
     description: 'Minimum clearance between secondary ore expansions and nearest spawner.'
   },
+  {
+    key: 'nauvis_ore_tree_coverage',
+    planet: 'nauvis',
+    label: 'Starter Ore Tree Cover',
+    unit: '%',
+    higherIsBetter: false,
+    defaultBad: 0.35,
+    defaultIdeal: 0.0,
+    description: 'Fraction of starter ore tiles obstructed by trees within 2 tiles.'
+  },
+  {
+    key: 'nauvis_mixed_ore_tiles',
+    planet: 'nauvis',
+    label: 'Mixed/Touching Ore Tiles',
+    unit: 'tiles',
+    higherIsBetter: false,
+    defaultBad: 40,
+    defaultIdeal: 0,
+    description: 'Solid ore tiles within <= 2 tiles of a different ore type (causes mixed-drill contamination).'
+  },
 
   // Vulcanus
   {
@@ -293,6 +313,8 @@ export const BUILTIN_ARCHETYPES: ScoringProfile[] = [
       { metric: 'nauvis_oil_nest_margin', weight: 1.0, bad: 30, ideal: 130 },
       { metric: 'nauvis_iron_dist', weight: 0.8, bad: 140, ideal: 35 },
       { metric: 'nauvis_copper_dist', weight: 0.8, bad: 140, ideal: 35 },
+      { metric: 'nauvis_ore_tree_coverage', weight: 1.0, bad: 0.35, ideal: 0.0 },
+      { metric: 'nauvis_mixed_ore_tiles', weight: 1.1, bad: 40, ideal: 0 },
       { metric: 'vulcanus_safe_area', weight: 1.2, bad: 4000, ideal: 24000 },
       { metric: 'vulcanus_triad_dist', weight: 1.3, bad: 250, ideal: 80 },
       { metric: 'vulcanus_tungsten_tier', weight: 0.8, bad: 3, ideal: 0 },
@@ -324,6 +346,8 @@ export const BUILTIN_ARCHETYPES: ScoringProfile[] = [
       { metric: 'nauvis_oil_yield_pct', weight: 1.4, bad: 500, ideal: 2400 },
       { metric: 'nauvis_oil_nest_margin', weight: 2.0, bad: 35, ideal: 160 },
       { metric: 'nauvis_secondary_ore_margin', weight: 1.3, bad: 25, ideal: 130 },
+      { metric: 'nauvis_ore_tree_coverage', weight: 0.8, bad: 0.4, ideal: 0.0 },
+      { metric: 'nauvis_mixed_ore_tiles', weight: 0.9, bad: 45, ideal: 0 },
       { metric: 'vulcanus_safe_area', weight: 1.2, bad: 5000, ideal: 25000 },
       { metric: 'vulcanus_tungsten_tier', weight: 1.5, bad: 3, ideal: 0 },
       { metric: 'vulcanus_triad_dist', weight: 1.0, bad: 240, ideal: 90 },
@@ -349,6 +373,8 @@ export const BUILTIN_ARCHETYPES: ScoringProfile[] = [
       { metric: 'nauvis_oil_yield_pct', weight: 1.2, bad: 400, ideal: 2200 },
       { metric: 'nauvis_oil_nest_margin', weight: 1.2, bad: 30, ideal: 140 },
       { metric: 'nauvis_land_ratio', weight: 0.7, bad: 0.25, ideal: 0.75 },
+      { metric: 'nauvis_ore_tree_coverage', weight: 0.8, bad: 0.35, ideal: 0.0 },
+      { metric: 'nauvis_mixed_ore_tiles', weight: 0.9, bad: 40, ideal: 0 },
       { metric: 'vulcanus_safe_area', weight: 1.0, bad: 4000, ideal: 22000 },
       { metric: 'fulgora_max_island', weight: 1.0, bad: 2000, ideal: 14000 },
       { metric: 'gleba_marsh_dist', weight: 1.0, bad: 260, ideal: 65 },
@@ -363,11 +389,14 @@ export const BUILTIN_ARCHETYPES: ScoringProfile[] = [
     planetWeights: { nauvis: 0.35, vulcanus: 0.2, fulgora: 0.25, gleba: 0.1, aquilo: 0.1 },
     gates: [
       { metric: 'nauvis_land_ratio', op: 'gte', value: 0.84 },
+      { metric: 'nauvis_mixed_ore_tiles', op: 'lte', value: 25 },
       { metric: 'fulgora_max_island', op: 'gte', value: 5000 }
     ],
     metricWeights: [
       { metric: 'nauvis_land_ratio', weight: 2.0, bad: 0.55, ideal: 0.98 },
       { metric: 'nauvis_oil_yield_pct', weight: 1.5, bad: 600, ideal: 3200 },
+      { metric: 'nauvis_ore_tree_coverage', weight: 0.9, bad: 0.3, ideal: 0.0 },
+      { metric: 'nauvis_mixed_ore_tiles', weight: 1.4, bad: 30, ideal: 0 },
       { metric: 'fulgora_max_island', weight: 2.0, bad: 3000, ideal: 22000 },
       { metric: 'fulgora_rail_area', weight: 1.6, bad: 8000, ideal: 45000 },
       { metric: 'fulgora_vault_count', weight: 1.2, bad: 0, ideal: 7 },
@@ -386,6 +415,7 @@ export const BUILTIN_ARCHETYPES: ScoringProfile[] = [
     gates: [
       { metric: 'nauvis_iron_dist', op: 'lte', value: 95 },
       { metric: 'nauvis_copper_dist', op: 'lte', value: 105 },
+      { metric: 'nauvis_mixed_ore_tiles', op: 'lte', value: 25 },
       { metric: 'gleba_marsh_dist', op: 'lte', value: 160 }
     ],
     metricWeights: [
@@ -393,6 +423,8 @@ export const BUILTIN_ARCHETYPES: ScoringProfile[] = [
       { metric: 'nauvis_copper_dist', weight: 1.8, bad: 125, ideal: 25 },
       { metric: 'nauvis_oil_dist', weight: 1.5, bad: 380, ideal: 120 },
       { metric: 'nauvis_oil_yield_pct', weight: 1.2, bad: 500, ideal: 2200 },
+      { metric: 'nauvis_ore_tree_coverage', weight: 1.2, bad: 0.25, ideal: 0.0 },
+      { metric: 'nauvis_mixed_ore_tiles', weight: 1.4, bad: 30, ideal: 0 },
       { metric: 'vulcanus_triad_dist', weight: 2.0, bad: 220, ideal: 65 },
       { metric: 'vulcanus_tungsten_dist', weight: 1.4, bad: 250, ideal: 80 },
       { metric: 'fulgora_max_island', weight: 1.2, bad: 2500, ideal: 14000 },

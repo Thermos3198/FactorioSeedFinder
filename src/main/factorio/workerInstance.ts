@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { RconClient } from './rconClient';
 import { stageWorkerEnvironment, type StagedWorkerPaths } from './modStager';
@@ -17,8 +18,12 @@ export interface WorkerExtractedSurface {
   palette: string[];
   palette_colors: number[];
   palette_categories: number[];
-  tiles: number[];
-  resources: Array<{ name: string; x: number; y: number; amount?: number }>;
+  tiles?: number[];
+  tiles_packed?: string;
+  tree_packed?: string;
+  starter_trees?: number[];
+  resources?: Array<{ name: string; x: number; y: number; amount?: number }>;
+  resources_packed?: Record<string, number[]>;
   enemies: Array<{ name: string; x: number; y: number }>;
   cliffs: Array<{ x: number; y: number }>;
   landmarks: Array<{ name: string; x: number; y: number }>;
@@ -111,6 +116,7 @@ export class FactorioWorkerInstance {
     baseStagingDir: string;
     useCustomMods: boolean;
     customModsPath: string;
+    totalWorkers?: number;
   }): Promise<void> {
     await this.stop();
     this.setStatus({ state: 'starting', currentSeed: undefined, lastError: undefined });
@@ -125,6 +131,9 @@ export class FactorioWorkerInstance {
 
     this.rconPort = await getFreeTcpPort();
     const gamePort = await getFreeUdpPort();
+    const cpuCount = Math.max(1, os.cpus().length);
+    const totalWorkers = Math.max(1, opts.totalWorkers ?? 4);
+    const threadsPerWorker = Math.max(1, Math.min(4, Math.floor(cpuCount / totalWorkers)));
 
     const args = [
       '--config',
@@ -141,6 +150,8 @@ export class FactorioWorkerInstance {
       `127.0.0.1:${this.rconPort}`,
       '--rcon-password',
       this.rconPassword,
+      '--threads',
+      String(threadsPerWorker),
       '--disable-audio',
       '--no-log-rotation',
       '--start-server-load-scenario',

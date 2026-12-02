@@ -65,7 +65,8 @@ export class FactorioWorkerPool {
           factorioDataPath: config.factorioDataPath,
           baseStagingDir: config.baseStagingDir,
           useCustomMods: config.useCustomMods,
-          customModsPath: config.customModsPath
+          customModsPath: config.customModsPath,
+          totalWorkers: count
         })
       )
     );

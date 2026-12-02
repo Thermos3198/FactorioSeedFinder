@@ -20,6 +20,9 @@ interface SerializedSurfacePreview {
   paletteColors: number[];
   paletteCategories: number[];
   tilesB64: string;
+  treeTilesB64?: string;
+  resourcePalette?: string[];
+  resourceTilesB64?: string;
   clusters: SurfacePreviewData['clusters'];
   enemies: SurfacePreviewData['enemies'];
   cliffs: SurfacePreviewData['cliffs'];
@@ -44,6 +47,7 @@ function serializePreview(p: SurfacePreviewData): Buffer {
     overlayObj.fulgoraRailMask = Buffer.from(p.overlay.fulgoraRailMask).toString('base64');
   }
 
+  const rt = p.resourceTiles;
   const payload: SerializedSurfacePreview = {
     surfaceName: p.surfaceName,
     width: p.grid.width,
@@ -55,13 +59,16 @@ function serializePreview(p: SurfacePreviewData): Buffer {
     paletteColors: p.grid.paletteColors,
     paletteCategories: p.grid.paletteCategories,
     tilesB64: Buffer.from(p.grid.tiles).toString('base64'),
+    treeTilesB64: p.grid.treeTiles ? Buffer.from(p.grid.treeTiles).toString('base64') : undefined,
+    resourcePalette: p.resourcePalette,
+    resourceTilesB64: rt ? Buffer.from(rt.buffer, rt.byteOffset, rt.byteLength).toString('base64') : undefined,
     clusters: p.clusters,
     enemies: p.enemies,
     cliffs: p.cliffs,
     landmarks: p.landmarks,
     overlay: overlayObj
   };
-  return deflateSync(Buffer.from(JSON.stringify(payload), 'utf8'));
+  return deflateSync(Buffer.from(JSON.stringify(payload), 'utf8'), { level: 1 });
 }
 
 function deserializePreview(blob: Uint8Array): SurfacePreviewData {
@@ -82,6 +89,13 @@ function deserializePreview(blob: Uint8Array): SurfacePreviewData {
     overlay.fulgoraRailMask = new Uint8Array(Buffer.from(overlay.fulgoraRailMask, 'base64'));
   }
 
+  let resourceTiles: Int16Array | undefined;
+  if (typeof raw.resourceTilesB64 === 'string') {
+    const buf = Buffer.from(raw.resourceTilesB64, 'base64');
+    const aligned = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    resourceTiles = new Int16Array(aligned);
+  }
+
   return {
     surfaceName: raw.surfaceName,
     grid: {
@@ -94,9 +108,14 @@ function deserializePreview(blob: Uint8Array): SurfacePreviewData {
       palette: raw.palette,
       paletteColors: raw.paletteColors,
       paletteCategories: raw.paletteCategories,
-      tiles: new Uint8Array(Buffer.from(raw.tilesB64, 'base64'))
+      tiles: new Uint8Array(Buffer.from(raw.tilesB64, 'base64')),
+      treeTiles: typeof raw.treeTilesB64 === 'string'
+        ? new Uint8Array(Buffer.from(raw.treeTilesB64, 'base64'))
+        : undefined
     },
     clusters: raw.clusters,
+    resourcePalette: raw.resourcePalette,
+    resourceTiles,
     enemies: raw.enemies,
     cliffs: raw.cliffs,
     landmarks: raw.landmarks,

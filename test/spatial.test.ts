@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { TileCategory, type SurfaceTileGrid } from '../src/shared/types/telemetry';
+import { BUILTIN_ARCHETYPES } from '../src/shared/scoring/archetypes';
+import { scoreSeed } from '../src/shared/scoring/evaluator';
+import { analyzeOreMixingAndTrees, clusterResourcesDetailed } from '../src/main/spatial/clustering';
 import { solveMinCutChoke } from '../src/main/spatial/minCutChoke';
 import {
   analyzeAquiloSurface,
@@ -193,5 +196,77 @@ describe('Spatial Graph & Multi-Planet Analyzers', () => {
     const aRes = analyzeAquiloSurface(aquiloRaw);
     // MST: (0,0)->(-20,0)=20 + (0,0)->(40,0)=40 + (40,0)->(40,30)=30 => 90
     expect(aRes.metrics.aquilo_fluid_span).toBe(90);
+  });
+
+  it('detects touching/mixed ore patches, tree obstruction, and penalizes score', () => {
+    const resources = [
+      // Iron patch around (40, 0)
+      { name: 'iron-ore', x: 40.5, y: 0.5, amount: 1000 },
+      { name: 'iron-ore', x: 41.5, y: 0.5, amount: 1000 },
+      { name: 'iron-ore', x: 42.5, y: 0.5, amount: 1000 },
+      // Touching stone patch 1 tile away
+      { name: 'stone', x: 43.5, y: 0.5, amount: 800 },
+      { name: 'stone', x: 44.5, y: 0.5, amount: 800 },
+      // Separated copper patch far away
+      { name: 'copper-ore', x: -50.5, y: 0.5, amount: 1000 }
+    ];
+    // Trees sitting right on top of the iron patch
+    const starterTrees = [40, 0, 41, 1];
+    const { clusters, clusterMembersById } = clusterResourcesDetailed(resources, [], 16);
+    const quality = analyzeOreMixingAndTrees(resources, clusters, clusterMembersById, starterTrees);
+
+    expect(quality.mixedOreTiles).toBeGreaterThanOrEqual(3);
+    expect(quality.touchingOrePairs).toContain('iron-ore ↔ stone');
+    expect(quality.starterOreTreeCoverage).toBeGreaterThan(0.5);
+
+    // Verify clean vs penalized scoring
+    const baseMetrics = {
+      nauvis_enclosure: 0.5,
+      nauvis_wall_tiles: 100,
+      nauvis_land_ratio: 0.85,
+      nauvis_cliff_count: 10,
+      nauvis_pollution_abs: 15,
+      nauvis_oil_yield_pct: 1500,
+      nauvis_oil_dist: 180,
+      nauvis_oil_nest_margin: 120,
+      nauvis_iron_dist: 40,
+      nauvis_copper_dist: 50,
+      nauvis_coal_dist: 50,
+      nauvis_stone_dist: 45,
+      nauvis_secondary_ore_margin: 90,
+      nauvis_ore_tree_coverage: 0,
+      nauvis_mixed_ore_tiles: 0,
+      vulcanus_safe_area: 20000,
+      vulcanus_coal_dist: 90,
+      vulcanus_calcite_dist: 90,
+      vulcanus_acid_dist: 90,
+      vulcanus_acid_yield_pct: 1500,
+      vulcanus_triad_dist: 110,
+      vulcanus_tungsten_dist: 150,
+      vulcanus_tungsten_tier: 1,
+      fulgora_max_island: 10000,
+      fulgora_rail_area: 20000,
+      fulgora_vault_count: 3,
+      fulgora_scrap_total: 1000,
+      gleba_marsh_dist: 100,
+      gleba_spawn_to_marsh: 100,
+      gleba_dry_ratio: 0.6,
+      gleba_stone_dist: 90,
+      gleba_egg_clearance: 150,
+      aquilo_snow_area: 9000,
+      aquilo_starter_density: 0.35,
+      aquilo_fluid_span: 200
+    };
+
+    const cleanScore = scoreSeed(baseMetrics, BUILTIN_ARCHETYPES[0]);
+    const penalizedScore = scoreSeed(
+      {
+        ...baseMetrics,
+        nauvis_ore_tree_coverage: quality.starterOreTreeCoverage,
+        nauvis_mixed_ore_tiles: quality.mixedOreTiles
+      },
+      BUILTIN_ARCHETYPES[0]
+    );
+    expect(penalizedScore.compositeScore).toBeLessThan(cleanScore.compositeScore - 5);
   });
 });

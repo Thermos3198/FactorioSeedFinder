@@ -50,6 +50,8 @@ export interface SurfaceTileGrid {
   paletteCategories: number[];
   /** Flattened row-major palette indices (length = width * height) */
   tiles: Uint8Array;
+  /** Optional sampled tree density per cell (0..9, length = width * height) */
+  treeTiles?: Uint8Array;
 }
 
 export interface RawEntityPoint {
@@ -69,9 +71,17 @@ export interface ResourceCluster {
   yieldPct?: number;
   centerX: number;
   centerY: number;
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
   minDistFromSpawn: number;
   nearestEnemyDist: number;
   territoryTier?: DemolisherTier;
+  /** Percentage of patch tiles obstructed within 2 tiles by trees (0..100) */
+  treeBlockedPct?: number;
+  /** Other solid ore types within <= 2 tiles of this patch */
+  touchesTypes?: string[];
 }
 
 export interface ChokeWallSegment {
@@ -130,12 +140,20 @@ export interface PlanetAnalyticalOverlay {
   };
   /** Aquilo tri-fluid Steiner/star links */
   aquiloLinks?: Array<{ fromX: number; fromY: number; toX: number; toY: number; resource: string }>;
+  /** World points where distinct solid ore patches touch or overlap (<= 2 tiles) */
+  mixedOrePoints?: Array<{ x: number; y: number }>;
+  /** Summary pairs of touching solid ore types (e.g. "iron-ore ↔ stone") */
+  touchingOrePairs?: string[];
 }
 
 export interface SurfacePreviewData {
   surfaceName: PlanetId;
   grid: SurfaceTileGrid;
   clusters: ResourceCluster[];
+  /** Resource prototype names indexed by resourceTiles typeIdx */
+  resourcePalette?: string[];
+  /** Packed triples [wx0, wy0, typeIdx0, ...] for exact 1x1 patch silhouette rendering */
+  resourceTiles?: Int16Array;
   enemies: Array<{ name: string; x: number; y: number }>;
   cliffs: Array<{ x: number; y: number }>;
   landmarks: Array<{ name: string; x: number; y: number }>;
@@ -157,6 +175,8 @@ export interface SeedMetrics {
   nauvis_coal_dist: number;           // Distance to closest coal patch
   nauvis_stone_dist: number;          // Distance to closest stone patch
   nauvis_secondary_ore_margin: number;// Min nest clearance to closest secondary iron/copper
+  nauvis_ore_tree_coverage: number;   // 0..1 starter ore drill obstruction ratio from trees
+  nauvis_mixed_ore_tiles: number;     // Solid ore tiles within <= 2 tiles of another ore type
 
   // Vulcanus
   vulcanus_safe_area: number;         // Safe starter plateau buildable tiles (territory & lava free)

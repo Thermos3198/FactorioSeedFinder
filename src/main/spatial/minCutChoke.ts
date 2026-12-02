@@ -120,23 +120,26 @@ class DinicGraph {
   }
 }
 
-/**
- * Solves the exact minimum defensive choke wall length on a sampled Nauvis grid.
- * Each walkable cell (representing `scale x scale` world tiles) is vertex-split with capacity = `scale`.
- * Water and cliff cells are omitted (zero cut cost).
- */
-export function solveMinCutChoke(
+const openBaselineCache = new Map<string, number>();
+
+function computeRawMinCut(
   grid: SurfaceTileGrid,
   passableMask: Uint8Array,
-  spawnRadiusTiles = 52
-): ChokePointOverlay {
+  spawnRadiusTiles: number
+): {
+  totalWallTiles: number;
+  chokeCount: number;
+  defendedAreaTiles: number;
+  segments: ChokeWallSegment[];
+  interiorMask: Uint8Array;
+  isFullIsland: boolean;
+} {
   const { width, height, scale } = grid;
   const totalCells = width * height;
   const SOURCE = totalCells * 2;
   const SINK = SOURCE + 1;
   const nodeCount = SINK + 1;
 
-  // Estimate max directed edges: 1 internal + 4 neighbor + source/sink per cell, * 2 for reverse
   const maxEdges = totalCells * 12 + 1024;
   const dinic = new DinicGraph(nodeCount, maxEdges);
 
@@ -175,19 +178,17 @@ export function solveMinCutChoke(
     }
   }
 
-  // If spawn has no passable cells or rim has no passable cells, it is a full island (0 wall needed)
   if (spawnCells.length === 0 || rimCells.length === 0) {
     return {
       totalWallTiles: 0,
       chokeCount: 0,
-      enclosureRatio: 1,
       defendedAreaTiles: 0,
       segments: [],
-      interiorMask: passableMask
+      interiorMask: passableMask,
+      isFullIsland: true
     };
   }
 
-  // Add 4-connected passable neighbor edges
   const dx4 = [1, -1, 0, 0];
   const dy4 = [0, 0, 1, -1];
   for (let gy = 0; gy < height; gy++) {
@@ -226,7 +227,6 @@ export function solveMinCutChoke(
     }
   }
 
-  // Group adjacent cut cells into connected choke clusters & wall line segments
   const cutSet = new Set(cutCells);
   const visitedCut = new Set<number>();
   const segments: ChokeWallSegment[] = [];
@@ -256,7 +256,6 @@ export function solveMinCutChoke(
       }
     }
 
-    // Create crisp visual wall segments for each cut cell pair or single cell
     if (cluster.length === 1) {
       const gx = cluster[0] % width;
       const gy = Math.floor(cluster[0] / width);
@@ -291,18 +290,64 @@ export function solveMinCutChoke(
     }
   }
 
-  // Enclosure ratio: 1 - (cut wall length / full scan circle perimeter), bounded 0..1
   const scanHalfTiles = (width * scale) / 2;
   const openPerimeterApprox = Math.max(1, 2 * Math.PI * scanHalfTiles);
   const totalWallTiles = maxFlow >= INF ? Math.round(openPerimeterApprox) : maxFlow;
-  const enclosureRatio = Math.max(0, Math.min(1, 1 - totalWallTiles / (scanHalfTiles * 4)));
 
   return {
     totalWallTiles,
     chokeCount,
-    enclosureRatio: Math.round(enclosureRatio * 1000) / 1000,
     defendedAreaTiles: interiorCount * scale * scale,
     segments,
-    interiorMask
+    interiorMask,
+    isFullIsland: false
+  };
+}
+
+function getBaselineOpenCutTiles(grid: SurfaceTileGrid, spawnRadiusTiles: number): number {
+  const key = `${grid.width}x${grid.height}x${grid.scale}x${spawnRadiusTiles}`;
+  const cached = openBaselineCache.get(key);
+  if (cached !== undefined) return cached;
+
+  const allPassable = new Uint8Array(grid.width * grid.height).fill(1);
+  const raw = computeRawMinCut(grid, allPassable, spawnRadiusTiles);
+  const baseline = Math.max(1, raw.totalWallTiles);
+  openBaselineCache.set(key, baseline);
+  return baseline;
+}
+
+/**
+ * Solves the exact minimum defensive choke wall length on a sampled Nauvis grid.
+ * Each walkable cell (representing `scale x scale` world tiles) is vertex-split with capacity = `scale`.
+ * Water and cliff cells are omitted (zero cut cost).
+ */
+export function solveMinCutChoke(
+  grid: SurfaceTileGrid,
+  passableMask: Uint8Array,
+  spawnRadiusTiles = 52
+): ChokePointOverlay {
+  const raw = computeRawMinCut(grid, passableMask, spawnRadiusTiles);
+  if (raw.isFullIsland) {
+    return {
+      totalWallTiles: 0,
+      chokeCount: 0,
+      enclosureRatio: 1,
+      defendedAreaTiles: 0,
+      segments: [],
+      interiorMask: raw.interiorMask
+    };
+  }
+
+  const baseline = getBaselineOpenCutTiles(grid, spawnRadiusTiles);
+  const enclosureRatio = Math.max(0, Math.min(1, 1 - raw.totalWallTiles / baseline));
+
+  return {
+    totalWallTiles: raw.totalWallTiles,
+    chokeCount: raw.chokeCount,
+    enclosureRatio: Math.round(enclosureRatio * 1000) / 1000,
+    defendedAreaTiles: raw.defendedAreaTiles,
+    // Suppress fake circular spawn ring on open flatlands with minimal natural barriers
+    segments: enclosureRatio < 0.06 ? [] : raw.segments,
+    interiorMask: raw.interiorMask
   };
 }

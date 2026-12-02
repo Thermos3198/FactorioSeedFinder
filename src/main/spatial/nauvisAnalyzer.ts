@@ -1,17 +1,18 @@
 import {
-  TileCategory,
   type PlanetAnalyticalOverlay,
   type ResourceCluster,
   type SurfacePreviewData
 } from '../../shared/types/telemetry';
 import type { WorkerExtractedSurface } from '../factorio/workerInstance';
 import {
+  analyzeOreMixingAndTrees,
   bfsFloodFill,
   buildTileGridFromWorker,
-  clusterResources,
+  clusterResourcesDetailed,
   findNearestWalkableCell,
   getCategoryAtCell,
   isWalkableCategory,
+  unpackWorkerResources,
   worldToGrid
 } from './clustering';
 import { solveMinCutChoke } from './minCutChoke';
@@ -32,18 +33,21 @@ export interface NauvisAnalysisResult {
     nauvis_coal_dist: number;
     nauvis_stone_dist: number;
     nauvis_secondary_ore_margin: number;
+    nauvis_ore_tree_coverage: number;
+    nauvis_mixed_ore_tiles: number;
   };
 }
 
 export function analyzeNauvisSurface(raw: WorkerExtractedSurface): NauvisAnalysisResult {
-  const resources = Array.isArray(raw.resources) ? raw.resources : [];
+  const unpacked = unpackWorkerResources(raw);
   const enemies = Array.isArray(raw.enemies) ? raw.enemies : [];
   const cliffs = Array.isArray(raw.cliffs) ? raw.cliffs : [];
   const landmarks = Array.isArray(raw.landmarks) ? raw.landmarks : [];
   const pollutionChunksRaw = Array.isArray(raw.pollution_chunks) ? raw.pollution_chunks : [];
+  const starterTrees = Array.isArray(raw.starter_trees) ? raw.starter_trees : [];
 
   const grid = buildTileGridFromWorker(raw);
-  const { width, height } = grid;
+  const { width, height, scale } = grid;
   const totalCells = width * height;
 
   // Build passable mask (walkable land minus cliff cells)
@@ -60,19 +64,24 @@ export function analyzeNauvisSurface(raw: WorkerExtractedSurface): NauvisAnalysi
   const passable = new Uint8Array(walkableOnly);
   for (const cliff of cliffs) {
     const [gx, gy] = worldToGrid(grid, cliff.x, cliff.y);
-    // Mark cliff center cell impassable for choke wall calculation
     passable[gy * width + gx] = 0;
   }
 
-  // Ensure connected flood fill from spawn
   const [sx, sy] = worldToGrid(grid, 0, 0);
   const spawnCell = findNearestWalkableCell(passable, width, height, sx, sy, 28);
   const connected = spawnCell >= 0 ? bfsFloodFill(passable, width, height, [spawnCell]) : { mask: passable, count: walkableCount };
 
-  const choke = solveMinCutChoke(grid, connected.mask, 52);
+  const spawnRadius = Math.min(92, Math.floor(width * scale * 0.25));
+  const choke = solveMinCutChoke(grid, connected.mask, spawnRadius);
 
-  // Cluster resources and evaluate 2.1 enemy clearances
-  const clusters = clusterResources(resources, enemies, 16);
+  // Cluster resources O(N) and compute tree obstruction & touching/mixed ore borders
+  const { clusters, clusterMembersById } = clusterResourcesDetailed(unpacked.flatList, enemies, 16);
+  const oreQuality = analyzeOreMixingAndTrees(
+    unpacked.flatList,
+    clusters,
+    clusterMembersById,
+    starterTrees
+  );
 
   const findBest = (type: string): ResourceCluster | undefined =>
     clusters.find((c) => c.type === type);
@@ -96,10 +105,11 @@ export function analyzeNauvisSurface(raw: WorkerExtractedSurface): NauvisAnalysi
       cx: c.cx,
       cy: c.cy,
       absorptionPerSec: Math.round(c.absorption * 100) / 100
-    }))
+    })),
+    mixedOrePoints: oreQuality.mixedOrePoints,
+    touchingOrePairs: oreQuality.touchingOrePairs
   };
 
-  // Also ensure water/cliff barrier ratio vs raw land ratio
   const landRatio = totalCells > 0 ? walkableCount / totalCells : 0;
 
   return {
@@ -107,6 +117,8 @@ export function analyzeNauvisSurface(raw: WorkerExtractedSurface): NauvisAnalysi
       surfaceName: 'nauvis',
       grid,
       clusters,
+      resourcePalette: unpacked.resourcePalette,
+      resourceTiles: unpacked.resourceTiles,
       enemies,
       cliffs,
       landmarks,
@@ -125,7 +137,9 @@ export function analyzeNauvisSurface(raw: WorkerExtractedSurface): NauvisAnalysi
       nauvis_copper_dist: findBest('copper-ore')?.minDistFromSpawn ?? 300,
       nauvis_coal_dist: findBest('coal')?.minDistFromSpawn ?? 300,
       nauvis_stone_dist: findBest('stone')?.minDistFromSpawn ?? 300,
-      nauvis_secondary_ore_margin: Math.round(secondaryMargin * 10) / 10
+      nauvis_secondary_ore_margin: Math.round(secondaryMargin * 10) / 10,
+      nauvis_ore_tree_coverage: oreQuality.starterOreTreeCoverage,
+      nauvis_mixed_ore_tiles: oreQuality.mixedOreTiles
     }
   };
 }

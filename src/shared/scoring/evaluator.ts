@@ -44,7 +44,8 @@ export function computeAxisSubscores(metrics: SeedMetrics, profile?: ScoringProf
     const def = METRIC_MAP.get(key);
     const bad = override?.bad ?? def?.defaultBad ?? 0;
     const ideal = override?.ideal ?? def?.defaultIdeal ?? 1;
-    return normalizeMetricValue(metrics[key], bad, ideal) * 100;
+    const val = typeof metrics[key] === 'number' ? metrics[key] : 0;
+    return normalizeMetricValue(val, bad, ideal) * 100;
   };
 
   const nauvisDefense =
@@ -52,12 +53,23 @@ export function computeAxisSubscores(metrics: SeedMetrics, profile?: ScoringProf
     0.4 * norm('nauvis_wall_tiles') +
     0.2 * norm('nauvis_pollution_abs');
 
-  const nauvisEconomy =
-    0.35 * norm('nauvis_oil_yield_pct') +
-    0.3 * norm('nauvis_oil_nest_margin') +
-    0.15 * norm('nauvis_iron_dist') +
-    0.1 * norm('nauvis_copper_dist') +
-    0.1 * norm('nauvis_land_ratio');
+  const mixedTiles = metrics.nauvis_mixed_ore_tiles ?? 0;
+  const treeCov = metrics.nauvis_ore_tree_coverage ?? 0;
+  const economyMixedPenalty = mixedTiles > 0 ? Math.min(28, 6 + mixedTiles * 0.32) : 0;
+  const economyTreePenalty = treeCov > 0.06 ? Math.min(24, (treeCov - 0.06) * 50) : 0;
+
+  const nauvisEconomy = Math.max(
+    0,
+    0.3 * norm('nauvis_oil_yield_pct') +
+      0.24 * norm('nauvis_oil_nest_margin') +
+      0.12 * norm('nauvis_iron_dist') +
+      0.1 * norm('nauvis_copper_dist') +
+      0.08 * norm('nauvis_land_ratio') +
+      0.08 * norm('nauvis_ore_tree_coverage') +
+      0.08 * norm('nauvis_mixed_ore_tiles') -
+      economyMixedPenalty -
+      economyTreePenalty
+  );
 
   const vulcanus =
     0.35 * norm('vulcanus_safe_area') +
@@ -131,6 +143,18 @@ export function scoreSeed(
   }
 
   let rawScore = totalDen > 0 ? (totalNum / totalDen) * 100 : 0;
+
+  // Apply explicit starter ore penalties so overlapping patches and heavily forested starter ore never score cleanly
+  const mixedTiles = metrics.nauvis_mixed_ore_tiles ?? 0;
+  const treeCov = metrics.nauvis_ore_tree_coverage ?? 0;
+  if (mixedTiles > 0) {
+    rawScore -= Math.min(14, 3 + mixedTiles * 0.16);
+  }
+  if (treeCov > 0.06) {
+    rawScore -= Math.min(12, (treeCov - 0.06) * 28);
+  }
+  rawScore = Math.max(0, rawScore);
+
   if (!gateCheck.passed) {
     // Gate-failed seeds stay strictly ranked below passing seeds while still preserving relative ordering
     rawScore = Math.min(rawScore * 0.35, 34.9);

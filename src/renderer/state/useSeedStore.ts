@@ -89,8 +89,8 @@ export const useSeedStore = create<SeedStoreState>((set) => ({
     workerCount: 4,
     useCustomMods: false,
     customModsPath: '',
-    nauvisChunkRadius: 8,
-    offworldChunkRadius: 7
+    nauvisChunkRadius: 7,
+    offworldChunkRadius: 6
   },
   planets: [
     { name: 'nauvis', localisedName: 'Nauvis', isCore: true, iconName: 'nauvis' },

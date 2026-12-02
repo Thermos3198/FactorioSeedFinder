@@ -49,6 +49,8 @@ function makeDummyRecord(seed: number, score: number): SeedRecord {
       nauvis_coal_dist: 60,
       nauvis_stone_dist: 70,
       nauvis_secondary_ore_margin: 85,
+      nauvis_ore_tree_coverage: 0,
+      nauvis_mixed_ore_tiles: 0,
       vulcanus_safe_area: 18000,
       vulcanus_coal_dist: 75,
       vulcanus_calcite_dist: 85,
@@ -92,9 +94,12 @@ describe('SQLite Seed Store & Instant Re-Ranker', () => {
         palette: ['grass-1', 'water'],
         paletteColors: [55, 83, 11, 20, 50, 90],
         paletteCategories: [TileCategory.BuildableLand, TileCategory.WaterOrLava],
-        tiles: new Uint8Array(32 * 32).fill(0)
+        tiles: new Uint8Array(32 * 32).fill(0),
+        treeTiles: new Uint8Array(32 * 32).fill(2)
       },
       clusters: [],
+      resourcePalette: ['iron-ore'],
+      resourceTiles: Int16Array.from([10, 12, 0, 11, 12, 0]),
       enemies: [],
       cliffs: [],
       landmarks: [],
@@ -130,6 +135,9 @@ describe('SQLite Seed Store & Instant Re-Ranker', () => {
 
     const loadedPreviews = store.getSeedPreviews('default', 777);
     expect(loadedPreviews.nauvis.grid.width).toBe(32);
+    expect(loadedPreviews.nauvis.grid.treeTiles?.[0]).toBe(2);
+    expect(loadedPreviews.nauvis.resourcePalette).toEqual(['iron-ore']);
+    expect(Array.from(loadedPreviews.nauvis.resourceTiles ?? [])).toEqual([10, 12, 0, 11, 12, 0]);
     expect(loadedPreviews.nauvis.overlay.choke?.totalWallTiles).toBe(42);
     expect(loadedPreviews.nauvis.overlay.choke?.interiorMask?.[0]).toBe(1);
 

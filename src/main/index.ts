@@ -6,6 +6,7 @@ import { registerFactorioIconProtocol } from './factorio/iconProtocol';
 import { FactorioWorkerPool } from './factorio/workerPool';
 import { SeedDatabaseStore } from './db/sqliteStore';
 import { ScanCoordinator } from './scanner/scanCoordinator';
+import { analyzeAllExtractedSurfaces } from './spatial/planetAnalyzers';
 import { calibrateSeedByteOffset, patchExchangeStringSeed } from '../shared/codecs/exchangeString';
 import { PLANET_LABELS, CORE_PLANETS } from '../shared/types/telemetry';
 import type {
@@ -40,8 +41,8 @@ function getDefaultSettings(): AppSettingsState {
     workerCount: cpuWorkers,
     useCustomMods: false,
     customModsPath: cachedInstall?.defaultModsPath ?? '',
-    nauvisChunkRadius: 8,
-    offworldChunkRadius: 7
+    nauvisChunkRadius: 7,
+    offworldChunkRadius: 6
   };
 }
 
@@ -397,10 +398,52 @@ function registerIpcHandlers(): void {
     return db.rerankSeeds(presetId, profile, limit ?? 150);
   });
 
-  ipcMain.handle('fsf:getSeedDetails', (_evt, presetId: string, seed: number) => {
+  ipcMain.handle('fsf:getSeedDetails', async (_evt, presetId: string, seed: number) => {
     const record = db.getSeedRecord(presetId, seed);
     if (!record) return null;
-    const previews = db.getSeedPreviews(presetId, seed);
+    let previews = db.getSeedPreviews(presetId, seed);
+    const missing = CORE_PLANETS.filter((p) => !previews[p]);
+    if (missing.length > 0 && cachedInstall?.found) {
+      try {
+        const settings = loadSettings();
+        const preset = db.getPreset(presetId);
+        const worker = await workerPool.acquirePrimaryWorker({
+          executablePath: cachedInstall.executablePath,
+          factorioDataPath: cachedInstall.dataPath,
+          baseStagingDir: stagingDir,
+          workerCount: settings.workerCount,
+          useCustomMods: settings.useCustomMods,
+          customModsPath: settings.customModsPath
+        });
+        const extraSurfaces = await worker.stage2Extract({
+          seed,
+          mapGenSettingsJson: preset?.mapGenJson ?? '{}',
+          planets: missing,
+          nauvisChunkRadius: settings.nauvisChunkRadius,
+          offworldChunkRadius: settings.offworldChunkRadius
+        });
+        const analyzed = analyzeAllExtractedSurfaces(extraSurfaces);
+        previews = { ...previews, ...analyzed.previews };
+        const mergedMetrics = { ...record.metrics };
+        for (const [k, v] of Object.entries(analyzed.metrics)) {
+          if (missing.some((p) => k.startsWith(`${p}_`))) {
+            (mergedMetrics as Record<string, unknown>)[k] = v;
+          }
+        }
+        const mergedRecord = {
+          ...record,
+          metrics: mergedMetrics
+        };
+        db.saveSeedResult(mergedRecord, analyzed.previews);
+        return {
+          seed: mergedRecord,
+          previews,
+          exchangeString: record.exchangeString ?? ''
+        };
+      } catch {
+        // Fallback cleanly to stored previews if worker hydration fails
+      }
+    }
     return {
       seed: record,
       previews,

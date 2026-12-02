@@ -9,19 +9,26 @@ import { useSeedStore } from '../state/useSeedStore';
 import { Crosshair, Maximize2, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
 
 const RESOURCE_COLORS: Record<string, string> = {
-  'iron-ore': '#68a6d8',
-  'copper-ore': '#e07b42',
-  coal: '#3a3a3a',
-  stone: '#c2b280',
-  'uranium-ore': '#58e858',
-  'crude-oil': '#d14de6',
-  calcite: '#e6e3d3',
-  'tungsten-ore': '#7c6aa6',
-  'sulfuric-acid-geyser': '#d8e33b',
-  scrap: '#b8b8c8',
+  'iron-ore': '#7abbe8',
+  'copper-ore': '#ed8442',
+  coal: '#171717',
+  stone: '#dfd092',
+  'uranium-ore': '#5bf24b',
+  'crude-oil': '#e352f5',
+  calcite: '#f2efe4',
+  'tungsten-ore': '#937fd1',
+  'sulfuric-acid-geyser': '#e6f03c',
+  scrap: '#ccccdc',
   'lithium-brine': '#8cf5a6',
   'fluorine-vent': '#5cf0f0'
 };
+
+const FLUID_PATCH_TYPES = new Set([
+  'crude-oil',
+  'sulfuric-acid-geyser',
+  'lithium-brine',
+  'fluorine-vent'
+]);
 
 export const MapInspector: React.FC = () => {
   const activePlanet = useSeedStore((s) => s.activePlanet);
@@ -130,14 +137,16 @@ export const MapInspector: React.FC = () => {
 
     const img = ctx.createImageData(grid.width, grid.height);
     const data = img.data;
+    const useNauvisSafeMask = activePlanet === 'nauvis' && (overlay.choke?.enclosureRatio ?? 0) >= 0.08;
     const mask =
-      activePlanet === 'nauvis'
+      useNauvisSafeMask
         ? overlay.choke?.interiorMask
         : activePlanet === 'vulcanus'
         ? overlay.safePlateauMask
         : activePlanet === 'fulgora'
         ? overlay.fulgoraRailMask
         : undefined;
+    const treeTiles = grid.treeTiles;
 
     for (let i = 0; i < grid.tiles.length; i++) {
       const pid = grid.tiles[i];
@@ -153,14 +162,26 @@ export const MapInspector: React.FC = () => {
       }
       data[o + 3] = 255;
 
+      // Render Factorio-style forest canopy green from extracted tree counts
+      if (overlays.terrain && treeTiles && treeTiles[i] > 0) {
+        const tc = treeTiles[i];
+        const alpha = Math.min(0.88, 0.45 + tc * 0.14);
+        const tr = 44;
+        const tg = Math.min(205, 118 + tc * 11);
+        const tb = 34;
+        data[o] = Math.round(data[o] * (1 - alpha) + tr * alpha);
+        data[o + 1] = Math.round(data[o + 1] * (1 - alpha) + tg * alpha);
+        data[o + 2] = Math.round(data[o + 2] * (1 - alpha) + tb * alpha);
+      }
+
       if (overlays.safeMask && mask) {
         if (mask[i]) {
-          data[o] = Math.min(255, data[o] + 14);
-          data[o + 1] = Math.min(255, data[o + 1] + 24);
+          data[o] = Math.min(255, data[o] + 10);
+          data[o + 1] = Math.min(255, data[o + 1] + 16);
         } else {
-          data[o] = Math.floor(data[o] * 0.62);
-          data[o + 1] = Math.floor(data[o + 1] * 0.62);
-          data[o + 2] = Math.floor(data[o + 2] * 0.62);
+          data[o] = Math.floor(data[o] * 0.82);
+          data[o + 1] = Math.floor(data[o + 1] * 0.82);
+          data[o + 2] = Math.floor(data[o + 2] * 0.82);
         }
       }
     }
@@ -338,33 +359,79 @@ export const MapInspector: React.FC = () => {
       }
     }
 
-    // 6. Resource Clusters + Yield % / Count Badges
+    // 6. Resource Patches (exact 1x1 ore silhouettes + fluid spots + mixed-ore warning borders + labels)
     if (overlays.resources) {
+      if (preview.resourceTiles && preview.resourcePalette && preview.resourceTiles.length > 0) {
+        const rt = preview.resourceTiles;
+        const rpal = preview.resourcePalette;
+        // Draw solid ore patches first, then fluids on top
+        for (let pIdx = 0; pIdx < rpal.length; pIdx++) {
+          const rname = rpal[pIdx];
+          if (FLUID_PATCH_TYPES.has(rname)) continue;
+          ctx.fillStyle = RESOURCE_COLORS[rname] ?? '#f2e7ca';
+          for (let i = 0; i + 2 < rt.length; i += 3) {
+            if (rt[i + 2] === pIdx) {
+              ctx.fillRect(rt[i] - 0.1, rt[i + 1] - 0.1, 1.2, 1.2);
+            }
+          }
+        }
+        for (let pIdx = 0; pIdx < rpal.length; pIdx++) {
+          const rname = rpal[pIdx];
+          if (!FLUID_PATCH_TYPES.has(rname)) continue;
+          ctx.fillStyle = RESOURCE_COLORS[rname] ?? '#e352f5';
+          ctx.strokeStyle = '#111';
+          ctx.lineWidth = 0.7 / cam.zoom;
+          for (let i = 0; i + 2 < rt.length; i += 3) {
+            if (rt[i + 2] === pIdx) {
+              ctx.fillRect(rt[i] - 1.5, rt[i + 1] - 1.5, 3.4, 3.4);
+              ctx.strokeRect(rt[i] - 1.5, rt[i + 1] - 1.5, 3.4, 3.4);
+            }
+          }
+        }
+      }
+
+      if (overlay.mixedOrePoints && overlay.mixedOrePoints.length > 0) {
+        ctx.fillStyle = 'rgba(255, 59, 48, 0.85)';
+        for (const mp of overlay.mixedOrePoints) {
+          ctx.fillRect(mp.x - 1, mp.y - 1, 2, 2);
+        }
+      }
+
       ctx.font = `600 ${Math.max(8, Math.round(11 / cam.zoom))}px "IBM Plex Mono", monospace`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
 
       for (const c of preview.clusters) {
         const color = RESOURCE_COLORS[c.type] ?? '#f2e7ca';
-        ctx.fillStyle = color;
-        ctx.strokeStyle = '#111';
-        ctx.lineWidth = 1.2 / cam.zoom;
-        ctx.beginPath();
-        ctx.arc(c.centerX, c.centerY, Math.max(3, 5 / cam.zoom), 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+        const hasTiles = Boolean(preview.resourceTiles && preview.resourceTiles.length > 0);
+        if (!hasTiles) {
+          ctx.fillStyle = color;
+          ctx.strokeStyle = '#111';
+          ctx.lineWidth = 1.2 / cam.zoom;
+          ctx.beginPath();
+          ctx.arc(c.centerX, c.centerY, Math.max(3, 5 / cam.zoom), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
 
         if (c.minDistFromSpawn <= 280) {
-          const label =
+          const baseName = c.type.replace(/-ore|-geyser|-vent/g, '');
+          const parts = [
             c.yieldPct !== undefined
-              ? `${c.type.replace(/-ore|-geyser|-vent/g, '')} ${c.yieldPct}%`
-              : `${c.type.replace(/-ore/g, '')} (${Math.round(c.minDistFromSpawn)}m)`;
-          ctx.fillStyle = 'rgba(21, 21, 19, 0.85)';
+              ? `${baseName} ${c.yieldPct}%`
+              : `${baseName} (${Math.round(c.minDistFromSpawn)}m)`
+          ];
+          if (c.touchesTypes && c.touchesTypes.length > 0) parts.push('MIX');
+          if ((c.treeBlockedPct ?? 0) >= 15) parts.push(`🌲${c.treeBlockedPct}%`);
+          const label = parts.join(' ');
+          const labelY = (Number.isFinite(c.minY) ? c.minY : c.centerY) - 4 / cam.zoom;
+
+          ctx.fillStyle = 'rgba(21, 21, 19, 0.86)';
           const tw = ctx.measureText(label).width + 6 / cam.zoom;
           const th = 13 / cam.zoom;
-          ctx.fillRect(c.centerX - tw / 2, c.centerY - 7 / cam.zoom - th, tw, th);
-          ctx.fillStyle = color;
-          ctx.fillText(label, c.centerX, c.centerY - 7 / cam.zoom);
+          ctx.fillRect(c.centerX - tw / 2, labelY - th, tw, th);
+          ctx.fillStyle = c.touchesTypes?.length ? '#ff7b72' : color === '#171717' ? '#b8b4aa' : color;
+          ctx.fillText(label, c.centerX, labelY);
         }
       }
     }

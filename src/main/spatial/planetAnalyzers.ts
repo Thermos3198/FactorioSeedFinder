@@ -17,6 +17,7 @@ import {
   getCategoryAtCell,
   gridToWorldCenter,
   isWalkableCategory,
+  unpackWorkerResources,
   worldToGrid
 } from './clustering';
 import { analyzeNauvisSurface } from './nauvisAnalyzer';
@@ -82,7 +83,8 @@ export function analyzeVulcanusSurface(raw: WorkerExtractedSurface) {
     ? bfsFloodFill(safeWalkable, width, height, [spawnCell])
     : { mask: new Uint8Array(totalCells), count: 0 };
 
-  const clusters = clusterResources(raw.resources, [], 16);
+  const unpacked = unpackWorkerResources(raw);
+  const clusters = clusterResources(unpacked.flatList, [], 16);
   for (const c of clusters) {
     const cx = Math.floor(c.centerX / 32);
     const cy = Math.floor(c.centerY / 32);
@@ -116,6 +118,8 @@ export function analyzeVulcanusSurface(raw: WorkerExtractedSurface) {
       surfaceName: 'vulcanus' as PlanetId,
       grid,
       clusters,
+      resourcePalette: unpacked.resourcePalette,
+      resourceTiles: unpacked.resourceTiles,
       enemies: raw.enemies,
       cliffs: raw.cliffs,
       landmarks: raw.landmarks,
@@ -310,7 +314,8 @@ export function analyzeFulgoraSurface(raw: WorkerExtractedSurface) {
     }
   }
 
-  const clusters = clusterResources(raw.resources, [], 16);
+  const unpacked = unpackWorkerResources(raw);
+  const clusters = clusterResources(unpacked.flatList, [], 16);
   let reachableScrap = 0;
   for (const c of clusters) {
     if (c.type !== 'scrap') continue;
@@ -337,6 +342,8 @@ export function analyzeFulgoraSurface(raw: WorkerExtractedSurface) {
       surfaceName: 'fulgora' as PlanetId,
       grid,
       clusters,
+      resourcePalette: unpacked.resourcePalette,
+      resourceTiles: unpacked.resourceTiles,
       enemies: raw.enemies,
       cliffs: raw.cliffs,
       landmarks: raw.landmarks,
@@ -426,7 +433,8 @@ export function analyzeGlebaSurface(raw: WorkerExtractedSurface) {
   }
   const corridorDryRatio = corridorCells > 0 ? dryCells / corridorCells : 0;
 
-  const clusters = clusterResources(raw.resources, raw.enemies, 16);
+  const unpacked = unpackWorkerResources(raw);
+  const clusters = clusterResources(unpacked.flatList, raw.enemies, 16);
   const stone = clusters.find((c) => c.type === 'stone');
 
   let eggClearance = 350;
@@ -441,6 +449,8 @@ export function analyzeGlebaSurface(raw: WorkerExtractedSurface) {
       surfaceName: 'gleba' as PlanetId,
       grid,
       clusters,
+      resourcePalette: unpacked.resourcePalette,
+      resourceTiles: unpacked.resourceTiles,
       enemies: raw.enemies,
       cliffs: raw.cliffs,
       landmarks: raw.landmarks,
@@ -487,7 +497,8 @@ export function analyzeAquiloSurface(raw: WorkerExtractedSurface) {
     }
   }
 
-  const clusters = clusterResources(raw.resources, [], 16);
+  const unpacked = unpackWorkerResources(raw);
+  const clusters = clusterResources(unpacked.flatList, [], 16);
   const oil = clusters.find((c) => c.type === 'crude-oil');
   const brine = clusters.find((c) => c.type === 'lithium-brine');
   const fluorine = clusters.find((c) => c.type === 'fluorine-vent');
@@ -537,6 +548,8 @@ export function analyzeAquiloSurface(raw: WorkerExtractedSurface) {
       surfaceName: 'aquilo' as PlanetId,
       grid,
       clusters,
+      resourcePalette: unpacked.resourcePalette,
+      resourceTiles: unpacked.resourceTiles,
       enemies: raw.enemies,
       cliffs: raw.cliffs,
       landmarks: raw.landmarks,
@@ -565,13 +578,16 @@ export function analyzeGenericModdedSurface(raw: WorkerExtractedSurface): {
       count++;
     }
   }
-  const clusters = clusterResources(raw.resources, raw.enemies, 16);
+  const unpacked = unpackWorkerResources(raw);
+  const clusters = clusterResources(unpacked.flatList, raw.enemies, 16);
   const nearestRes = clusters[0]?.minDistFromSpawn ?? 300;
   return {
     preview: {
       surfaceName: raw.surface_name,
       grid,
       clusters,
+      resourcePalette: unpacked.resourcePalette,
+      resourceTiles: unpacked.resourceTiles,
       enemies: raw.enemies,
       cliffs: raw.cliffs,
       landmarks: raw.landmarks,
@@ -615,6 +631,8 @@ export function analyzeAllExtractedSurfaces(
     nauvis_coal_dist: 200,
     nauvis_stone_dist: 200,
     nauvis_secondary_ore_margin: 150,
+    nauvis_ore_tree_coverage: 0,
+    nauvis_mixed_ore_tiles: 0,
     vulcanus_safe_area: 0,
     vulcanus_coal_dist: 300,
     vulcanus_calcite_dist: 300,

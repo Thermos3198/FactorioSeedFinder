@@ -179,6 +179,34 @@ export const DetailsDrawer: React.FC = () => {
                 {Math.round(m.nauvis_iron_dist)} / {Math.round(m.nauvis_copper_dist)} m
               </span>
             </div>
+            <div className="details-metric-card">
+              <span className="details-metric-label">Ore Tree Cover</span>
+              <span
+                className="details-metric-value"
+                style={{
+                  color:
+                    (m.nauvis_ore_tree_coverage ?? 0) >= 0.2
+                      ? 'var(--danger)'
+                      : (m.nauvis_ore_tree_coverage ?? 0) >= 0.08
+                      ? 'var(--warn)'
+                      : 'var(--ok)'
+                }}
+              >
+                {Math.round((m.nauvis_ore_tree_coverage ?? 0) * 100)}%
+              </span>
+            </div>
+            <div className="details-metric-card">
+              <span className="details-metric-label">Mixed Ore Tiles</span>
+              <span
+                className="details-metric-value"
+                style={{ color: (m.nauvis_mixed_ore_tiles ?? 0) > 0 ? 'var(--danger)' : 'var(--ok)' }}
+                title={selectedDetails?.previews.nauvis?.overlay.touchingOrePairs?.join(', ') ?? ''}
+              >
+                {(m.nauvis_mixed_ore_tiles ?? 0) === 0
+                  ? '0 (Clean)'
+                  : `${m.nauvis_mixed_ore_tiles} tiles`}
+              </span>
+            </div>
           </div>
 
           {/* Vulcanus Metrics */}
