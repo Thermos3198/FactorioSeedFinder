@@ -1,0 +1,612 @@
+@import "tailwindcss";
+@import "@fontsource/titillium-web/400.css";
+@import "@fontsource/titillium-web/600.css";
+@import "@fontsource/titillium-web/700.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+
+:root {
+  --bg: #20201e;
+  --panel: #292927;
+  --surface: #343330;
+  --surface-strong: #3d3b37;
+  --surface-inset: #191918;
+  --ink: #f2e7ca;
+  --ink-soft: #d0c4a8;
+  --muted: #9d9584;
+  --line: #151513;
+  --line-light: #57534c;
+  --accent: #d9821b;
+  --accent-bright: #ffc45d;
+  --accent-soft: #a96012;
+  --ok: #5db85b;
+  --warn: #e5b83b;
+  --danger: #d9534f;
+  --cyan: #4cd4e8;
+  --canvas-base: #1d1c19;
+  --canvas-grid: rgba(180, 164, 126, 0.06);
+  --canvas-grime: rgba(95, 58, 24, 0.16);
+  --font-factorio: "Titillium Web", "Arial Narrow", Arial, sans-serif;
+  --font-plex-mono: "IBM Plex Mono", monospace;
+  --scrollbar-thumb: #b9731e;
+  --scrollbar-track: #191918;
+  color-scheme: dark;
+  accent-color: var(--accent);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-factorio);
+  overscroll-behavior: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: rgba(217, 130, 27, 0.38);
+  color: var(--ink);
+}
+
+.fsf-scroll {
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: auto;
+}
+
+@supports not (scrollbar-color: auto) {
+  .fsf-scroll::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  .fsf-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+  }
+  .fsf-scroll::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+.sr-only-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Main App Shell */
+.fsf-shell {
+  position: relative;
+  height: 100vh;
+  width: 100vw;
+  overflow: hidden;
+  background: var(--canvas-base);
+  border: 2px solid var(--line);
+  box-shadow: inset 0 0 0 1px var(--line-light);
+}
+
+/* Titlebar modeled directly after factorio-tech-tree */
+.fsf-titlebar {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 20;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  color: var(--ink);
+  background: linear-gradient(#4a4843, #343330 55%, #2b2a28 56%);
+  border-bottom: 2px solid var(--line);
+  box-shadow: inset 0 -1px var(--line-light), 0 3px 8px rgba(0, 0, 0, 0.45);
+  user-select: none;
+}
+
+.fsf-titlebar-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-shadow: 0 1px #000;
+  white-space: nowrap;
+}
+
+.fsf-led {
+  width: 8px;
+  height: 8px;
+  background: var(--accent);
+  border: 1px solid #241506;
+  box-shadow: 0 0 7px rgba(255, 166, 46, 0.6);
+  flex-shrink: 0;
+}
+
+.fsf-led.is-running {
+  background: #6be066;
+  box-shadow: 0 0 8px rgba(107, 224, 102, 0.85);
+}
+
+.fsf-led.is-error {
+  background: var(--danger);
+  box-shadow: 0 0 8px rgba(217, 83, 79, 0.85);
+}
+
+.fsf-version-pill {
+  padding: 1px 7px;
+  font-family: var(--font-plex-mono);
+  font-size: 11px;
+  color: var(--ink-soft);
+  background: var(--surface-inset);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.fsf-segmented {
+  display: flex;
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+}
+
+.fsf-segmented button {
+  min-height: 24px;
+  padding: 0 10px;
+  border: none;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fsf-segmented button + button {
+  border-left: 1px solid var(--line);
+}
+
+.fsf-segmented button:hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.fsf-segmented button[aria-pressed="true"] {
+  background: var(--accent);
+  color: #241506;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+
+/* Wube Panel & Button Primitives */
+.fsf-panel {
+  background: linear-gradient(135deg, var(--surface) 0%, var(--panel) 100%);
+  border: 2px solid var(--line);
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px var(--line-light), 0 3px 0 rgba(0, 0, 0, 0.55);
+}
+
+.fsf-panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  margin: -9px -9px 6px;
+  background: linear-gradient(#4c4943, #302f2c);
+  border-bottom: 2px solid var(--line);
+  box-shadow: inset 0 -1px var(--line-light);
+  user-select: none;
+}
+
+.fsf-panel-title {
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.035em;
+  text-shadow: 0 1px #000;
+}
+
+.fsf-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 1px;
+  background: linear-gradient(var(--surface-strong), var(--surface));
+  box-shadow: inset 0 1px var(--line-light), 0 1px 1px #111;
+  color: var(--ink-soft);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  user-select: none;
+  transition: 80ms filter, 80ms color, 80ms border-color;
+}
+
+.fsf-btn:hover:not(:disabled) {
+  border-color: var(--accent-soft);
+  color: var(--accent-bright);
+  filter: brightness(1.16);
+}
+
+.fsf-btn:active:not(:disabled) {
+  background: var(--surface-inset);
+  box-shadow: inset 0 2px 3px #111;
+}
+
+.fsf-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.fsf-btn-accent {
+  color: #211507;
+  background: linear-gradient(#f0a63f, var(--accent));
+  border-color: #6a3a08;
+  box-shadow: inset 0 1px var(--accent-bright), 0 1px 2px #111;
+}
+
+.fsf-btn-accent:hover:not(:disabled) {
+  color: #160c02;
+  border-color: var(--accent-bright);
+  filter: brightness(1.08);
+}
+
+.fsf-input,
+.fsf-select,
+.fsf-textarea {
+  width: 100%;
+  padding: 5px 8px;
+  border: 2px solid var(--line);
+  border-radius: 1px;
+  background: var(--surface-inset);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.75), 0 1px var(--line-light);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.fsf-input:focus,
+.fsf-select:focus,
+.fsf-textarea:focus {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent-bright);
+  outline-offset: 0;
+}
+
+.fsf-inset-box {
+  background: var(--surface-inset);
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.65), 0 1px var(--line-light);
+}
+
+/* Slot button grid (planets & overlays) matching .graph-filter-button */
+.fsf-slot-grid {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  background: var(--surface-inset);
+  border: 1px solid var(--line);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.7);
+}
+
+.fsf-slot-btn {
+  position: relative;
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid #111;
+  border-radius: 1px;
+  background: linear-gradient(#56534d, #363532);
+  box-shadow: inset 0 1px var(--line-light), 0 1px 2px #0d0d0c;
+  color: var(--ink-soft);
+  cursor: pointer;
+  user-select: none;
+  transition: 80ms border-color, 80ms filter, 80ms opacity;
+}
+
+.fsf-slot-btn::after {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 5px;
+  height: 5px;
+  content: "";
+  background: #151515;
+  border: 1px solid #080808;
+}
+
+.fsf-slot-btn img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
+.fsf-slot-btn:hover {
+  border-color: var(--accent-bright);
+  filter: brightness(1.16);
+}
+
+.fsf-slot-btn.is-active {
+  border-color: #d88a24;
+  background: linear-gradient(#7a592b, #4a3a25);
+  box-shadow: inset 0 0 0 1px var(--accent), inset 0 1px var(--accent-bright);
+  color: var(--ink);
+}
+
+.fsf-slot-btn.is-active::after {
+  background: #e99425;
+  box-shadow: 0 0 4px rgba(255, 161, 37, 0.7);
+}
+
+.fsf-slot-btn:not(.is-active) {
+  opacity: 0.62;
+}
+
+/* Left floating stack */
+.fsf-left-stack {
+  position: absolute;
+  top: 46px;
+  left: 10px;
+  bottom: 10px;
+  z-index: 10;
+  width: 312px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.fsf-left-stack > * {
+  pointer-events: auto;
+}
+
+/* Top-center surface & overlay toolbar */
+.fsf-surface-bar {
+  position: absolute;
+  top: 46px;
+  left: 332px;
+  right: 368px;
+  z-index: 10;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.fsf-surface-bar-inner {
+  pointer-events: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+}
+
+/* Full-bleed Map Canvas */
+.fsf-canvas-viewport {
+  position: absolute;
+  inset: 36px 0 0 0;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  background:
+    radial-gradient(ellipse at 14% 18%, var(--canvas-grime), transparent 24%),
+    radial-gradient(ellipse at 82% 72%, rgba(52, 86, 55, 0.12), transparent 30%),
+    linear-gradient(var(--canvas-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--canvas-grid) 1px, transparent 1px),
+    linear-gradient(rgba(0, 0, 0, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.08) 1px, transparent 1px),
+    var(--canvas-base);
+  background-size: auto, auto, 64px 64px, 64px 64px, 16px 16px, 16px 16px, auto;
+}
+
+.fsf-canvas-viewport.is-panning {
+  cursor: grabbing;
+}
+
+/* Right Details Drawer */
+.fsf-details {
+  position: absolute;
+  top: 46px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 10;
+  display: flex;
+  width: 348px;
+  flex-direction: column;
+  gap: 10px;
+  padding: 9px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: linear-gradient(145deg, var(--surface) 0%, var(--panel) 70%);
+  border: 2px solid var(--line);
+  border-radius: 2px;
+  outline: 1px solid var(--line-light);
+  outline-offset: -3px;
+  box-shadow: 0 4px 0 #111, 0 10px 22px rgba(0, 0, 0, 0.5);
+}
+
+.details-section-title {
+  padding: 4px 7px;
+  color: var(--ink);
+  background: linear-gradient(90deg, #4b4842, #343330);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  box-shadow: inset 0 1px var(--line-light);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-shadow: 0 1px #000;
+}
+
+.details-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.details-metric-card {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 7px;
+  background: var(--surface-inset);
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.6), 0 1px var(--line-light);
+}
+
+.details-metric-label {
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.details-metric-value {
+  color: var(--ink);
+  font-family: var(--font-plex-mono);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* Sortable Table */
+.fsf-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.fsf-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #2b2a27;
+  border-bottom: 2px solid var(--line);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 5px 6px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.fsf-table th:has(> button) {
+  padding: 0;
+}
+
+.fsf-table th > button {
+  width: 100%;
+  min-height: 26px;
+  padding: 4px 6px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.fsf-table th > button:hover {
+  color: var(--ink);
+  background: var(--surface);
+}
+
+.fsf-table th[aria-sort] > button {
+  color: var(--accent-bright);
+}
+
+.fsf-table th[aria-sort="ascending"] .sort-arrow::after {
+  content: "▲";
+  font-size: 8px;
+}
+
+.fsf-table th[aria-sort="descending"] .sort-arrow::after {
+  content: "▼";
+  font-size: 8px;
+}
+
+.fsf-table td {
+  padding: 5px 6px;
+  border-bottom: 1px solid rgba(21, 21, 19, 0.7);
+  font-family: var(--font-plex-mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.fsf-table tbody tr {
+  cursor: pointer;
+}
+
+.fsf-table tbody tr:hover {
+  background: rgba(217, 130, 27, 0.14);
+}
+
+.fsf-table tbody tr.is-selected {
+  background: linear-gradient(90deg, rgba(217, 130, 27, 0.34), rgba(169, 96, 18, 0.16));
+  outline: 1px solid var(--accent);
+}
+
+/* Native Modal Dialogs (Modern Web Guidance compliant) */
+dialog.fsf-dialog {
+  margin: auto;
+  padding: 0;
+  width: min(760px, 92vw);
+  max-height: 86vh;
+  border: 2px solid var(--line);
+  border-radius: 2px;
+  background: linear-gradient(145deg, var(--surface) 0%, var(--panel) 80%);
+  box-shadow: inset 0 0 0 1px var(--line-light), 0 18px 48px rgba(0, 0, 0, 0.75);
+  color: var(--ink);
+}
+
+dialog.fsf-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.fsf-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.fsf-dialog::backdrop {
+  background: rgba(12, 12, 11, 0.72);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}

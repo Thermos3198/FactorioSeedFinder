@@ -1,0 +1,668 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createPresetBlueprintFootprint,
+  decodeBlueprintString,
+  rotateBlueprintFootprint
+} from '../../shared/codecs/blueprintString';
+import { TileCategory, type SurfacePreviewData } from '../../shared/types/telemetry';
+import { useSeedStore } from '../state/useSeedStore';
+import { Crosshair, Maximize2, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
+
+const RESOURCE_COLORS: Record<string, string> = {
+  'iron-ore': '#68a6d8',
+  'copper-ore': '#e07b42',
+  coal: '#3a3a3a',
+  stone: '#c2b280',
+  'uranium-ore': '#58e858',
+  'crude-oil': '#d14de6',
+  calcite: '#e6e3d3',
+  'tungsten-ore': '#7c6aa6',
+  'sulfuric-acid-geyser': '#d8e33b',
+  scrap: '#b8b8c8',
+  'lithium-brine': '#8cf5a6',
+  'fluorine-vent': '#5cf0f0'
+};
+
+export const MapInspector: React.FC = () => {
+  const activePlanet = useSeedStore((s) => s.activePlanet);
+  const selectedDetails = useSeedStore((s) => s.selectedDetails);
+  const overlays = useSeedStore((s) => s.overlays);
+  const blueprint = useSeedStore((s) => s.blueprint);
+  const blueprintPos = useSeedStore((s) => s.blueprintPos);
+  const blueprintRotation = useSeedStore((s) => s.blueprintRotation);
+  const setBlueprint = useSeedStore((s) => s.setBlueprint);
+  const setBlueprintPos = useSeedStore((s) => s.setBlueprintPos);
+  const rotateBlueprint = useSeedStore((s) => s.rotateBlueprint);
+
+  const preview: SurfacePreviewData | undefined = selectedDetails?.previews[activePlanet];
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const offscreenRef = useRef<HTMLCanvasElement | null>(null);
+
+  const [cam, setCam] = useState({ x: 0, y: 0, zoom: 1.5 });
+  const [panning, setPanning] = useState(false);
+  const [hoverWorld, setHoverWorld] = useState<{ x: number; y: number; tile: string } | null>(null);
+  const [bpStringInput, setBpStringInput] = useState('');
+  const [bpError, setBpError] = useState('');
+
+  const dragRef = useRef<{
+    mode: 'none' | 'pan' | 'bp';
+    startClientX: number;
+    startClientY: number;
+    startCamX: number;
+    startCamY: number;
+    startBpX: number;
+    startBpY: number;
+  }>({
+    mode: 'none',
+    startClientX: 0,
+    startClientY: 0,
+    startCamX: 0,
+    startCamY: 0,
+    startBpX: 0,
+    startBpY: 0
+  });
+
+  const rotatedBp = useMemo(
+    () => rotateBlueprintFootprint(blueprint, blueprintRotation),
+    [blueprint, blueprintRotation]
+  );
+
+  // Compute blueprint collision count against terrain grid
+  const bpStats = useMemo(() => {
+    if (!preview || !overlays.blueprint) {
+      return { total: rotatedBp.entities.length, blocked: 0, blockedSet: new Set<number>() };
+    }
+    const { grid } = preview;
+    const blockedSet = new Set<number>();
+
+    for (const e of rotatedBp.entities) {
+      const wx = blueprintPos.x + e.x;
+      const wy = blueprintPos.y + e.y;
+      const minGx = Math.floor((wx - e.width / 2 - grid.originX) / grid.scale);
+      const maxGx = Math.floor((wx + e.width / 2 - grid.originX) / grid.scale);
+      const minGy = Math.floor((wy - e.height / 2 - grid.originY) / grid.scale);
+      const maxGy = Math.floor((wy + e.height / 2 - grid.originY) / grid.scale);
+
+      let collides = false;
+      for (let gy = minGy; gy <= maxGy && !collides; gy++) {
+        for (let gx = minGx; gx <= maxGx; gx++) {
+          if (gx < 0 || gx >= grid.width || gy < 0 || gy >= grid.height) {
+            collides = true;
+            break;
+          }
+          const pid = grid.tiles[gy * grid.width + gx];
+          const cat = grid.paletteCategories[pid] ?? 0;
+          if (
+            cat === TileCategory.WaterOrLava ||
+            cat === TileCategory.ShallowRailOcean ||
+            cat === TileCategory.DeepOcean ||
+            cat === TileCategory.CliffOrImpassable
+          ) {
+            collides = true;
+            break;
+          }
+        }
+      }
+      if (collides) blockedSet.add(e.entityNumber);
+    }
+
+    return {
+      total: rotatedBp.entities.length,
+      blocked: blockedSet.size,
+      blockedSet
+    };
+  }, [preview, overlays.blueprint, rotatedBp, blueprintPos]);
+
+  // Pre-rasterize terrain + mask into offscreen canvas whenever preview or mask toggles change
+  useEffect(() => {
+    if (!preview) {
+      offscreenRef.current = null;
+      return;
+    }
+    const { grid, overlay } = preview;
+    const off = document.createElement('canvas');
+    off.width = grid.width;
+    off.height = grid.height;
+    const ctx = off.getContext('2d');
+    if (!ctx) return;
+
+    const img = ctx.createImageData(grid.width, grid.height);
+    const data = img.data;
+    const mask =
+      activePlanet === 'nauvis'
+        ? overlay.choke?.interiorMask
+        : activePlanet === 'vulcanus'
+        ? overlay.safePlateauMask
+        : activePlanet === 'fulgora'
+        ? overlay.fulgoraRailMask
+        : undefined;
+
+    for (let i = 0; i < grid.tiles.length; i++) {
+      const pid = grid.tiles[i];
+      const o = i * 4;
+      if (overlays.terrain) {
+        data[o] = grid.paletteColors[pid * 3] ?? 40;
+        data[o + 1] = grid.paletteColors[pid * 3 + 1] ?? 40;
+        data[o + 2] = grid.paletteColors[pid * 3 + 2] ?? 40;
+      } else {
+        data[o] = 28;
+        data[o + 1] = 27;
+        data[o + 2] = 24;
+      }
+      data[o + 3] = 255;
+
+      if (overlays.safeMask && mask) {
+        if (mask[i]) {
+          data[o] = Math.min(255, data[o] + 14);
+          data[o + 1] = Math.min(255, data[o + 1] + 24);
+        } else {
+          data[o] = Math.floor(data[o] * 0.62);
+          data[o + 1] = Math.floor(data[o + 1] * 0.62);
+          data[o + 2] = Math.floor(data[o + 2] * 0.62);
+        }
+      }
+    }
+
+    ctx.putImageData(img, 0, 0);
+    offscreenRef.current = off;
+  }, [preview, activePlanet, overlays.terrain, overlays.safeMask]);
+
+  // Reset view to fit when planet or seed changes
+  const fitToView = () => {
+    const el = containerRef.current;
+    if (!el || !preview) {
+      setCam({ x: 0, y: 0, zoom: 1.5 });
+      return;
+    }
+    const worldSpan = preview.grid.width * preview.grid.scale;
+    const availW = Math.max(200, el.clientWidth - 680);
+    const availH = Math.max(200, el.clientHeight - 120);
+    const z = Math.min(availW / worldSpan, availH / worldSpan) * 0.94;
+    setCam({ x: 0, y: 0, zoom: Math.max(0.35, Math.min(4, z)) });
+  };
+
+  useEffect(() => {
+    fitToView();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedDetails?.seed.seed, activePlanet]);
+
+  // Keyboard 'R' rotates blueprint when overlay is active
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        overlays.blueprint &&
+        (e.key === 'r' || e.key === 'R') &&
+        !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
+      ) {
+        rotateBlueprint();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [overlays.blueprint, rotateBlueprint]);
+
+  // Render full frame on Canvas
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const container = containerRef.current;
+    if (!canvas || !container) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const rect = container.getBoundingClientRect();
+    canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+    canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, rect.width, rect.height);
+
+    if (!preview) return;
+
+    const cx = rect.width / 2;
+    const cy = rect.height / 2;
+
+    ctx.save();
+    ctx.translate(cx + cam.x, cy + cam.y);
+    ctx.scale(cam.zoom, cam.zoom);
+
+    const { grid, overlay } = preview;
+    const worldW = grid.width * grid.scale;
+    const worldH = grid.height * grid.scale;
+
+    // 1. Base terrain raster
+    if (offscreenRef.current) {
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(offscreenRef.current, grid.originX, grid.originY, worldW, worldH);
+    }
+
+    // 2. Heatmaps & Demolisher Territories
+    if (overlays.heatmapsAndTerritories) {
+      if (overlay.pollutionChunks) {
+        for (const ch of overlay.pollutionChunks) {
+          const alpha = Math.min(0.42, ch.absorptionPerSec / 12);
+          ctx.fillStyle = `rgba(93, 184, 91, ${alpha.toFixed(2)})`;
+          ctx.fillRect(ch.cx * 32, ch.cy * 32, 32, 32);
+        }
+      }
+
+      if (overlay.territories) {
+        for (const t of overlay.territories) {
+          ctx.fillStyle =
+            t.tier === 'big'
+              ? 'rgba(217, 83, 79, 0.24)'
+              : t.tier === 'medium'
+              ? 'rgba(217, 130, 27, 0.22)'
+              : 'rgba(229, 184, 59, 0.16)';
+          for (const [tx, ty] of t.chunks) {
+            ctx.fillRect(tx * 32, ty * 32, 32, 32);
+          }
+        }
+      }
+    }
+
+    // 3. Cliffs
+    if (preview.cliffs.length > 0) {
+      ctx.fillStyle = '#181411';
+      for (const c of preview.cliffs) {
+        ctx.fillRect(c.x - 1.5, c.y - 1.5, 3, 3);
+      }
+    }
+
+    // 4. Choke Walls, Rail Bridges, Gleba Marsh Path, Aquilo Steiner Links
+    if (overlays.chokeAndPaths) {
+      if (overlay.choke && overlay.choke.segments.length > 0) {
+        ctx.strokeStyle = '#4cd4e8';
+        ctx.lineWidth = Math.max(1.5, 2.6 / cam.zoom);
+        ctx.beginPath();
+        for (const seg of overlay.choke.segments) {
+          ctx.moveTo(seg.x1, seg.y1);
+          ctx.lineTo(seg.x2, seg.y2);
+        }
+        ctx.stroke();
+      }
+
+      if (overlay.railLinks) {
+        ctx.strokeStyle = '#ffc45d';
+        ctx.lineWidth = Math.max(1.5, 2.2 / cam.zoom);
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        for (const link of overlay.railLinks) {
+          ctx.moveTo(link.fromX, link.fromY);
+          ctx.lineTo(link.toX, link.toY);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      if (overlay.glebaPath) {
+        const gp = overlay.glebaPath;
+        ctx.strokeStyle = '#ffc45d';
+        ctx.lineWidth = Math.max(2, 3 / cam.zoom);
+        ctx.beginPath();
+        ctx.moveTo(gp.yumakoX, gp.yumakoY);
+        ctx.lineTo(gp.jellynutX, gp.jellynutY);
+        ctx.stroke();
+
+        const mx = (gp.yumakoX + gp.jellynutX) / 2;
+        const my = (gp.yumakoY + gp.jellynutY) / 2;
+        ctx.strokeStyle = 'rgba(93, 184, 91, 0.85)';
+        ctx.lineWidth = 1.5 / cam.zoom;
+        ctx.strokeRect(mx - 48, my - 48, 96, 96);
+      }
+
+      if (overlay.aquiloLinks) {
+        ctx.strokeStyle = '#5cf0f0';
+        ctx.lineWidth = Math.max(1.5, 2.4 / cam.zoom);
+        ctx.beginPath();
+        for (const l of overlay.aquiloLinks) {
+          ctx.moveTo(l.fromX, l.fromY);
+          ctx.lineTo(l.toX, l.toY);
+        }
+        ctx.stroke();
+      }
+    }
+
+    // 5. Enemies (spawners & egg rafts)
+    if (preview.enemies.length > 0) {
+      ctx.fillStyle = '#e04238';
+      ctx.strokeStyle = 'rgba(224, 66, 56, 0.45)';
+      ctx.lineWidth = 1 / cam.zoom;
+      for (const e of preview.enemies) {
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 6. Resource Clusters + Yield % / Count Badges
+    if (overlays.resources) {
+      ctx.font = `600 ${Math.max(8, Math.round(11 / cam.zoom))}px "IBM Plex Mono", monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+
+      for (const c of preview.clusters) {
+        const color = RESOURCE_COLORS[c.type] ?? '#f2e7ca';
+        ctx.fillStyle = color;
+        ctx.strokeStyle = '#111';
+        ctx.lineWidth = 1.2 / cam.zoom;
+        ctx.beginPath();
+        ctx.arc(c.centerX, c.centerY, Math.max(3, 5 / cam.zoom), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        if (c.minDistFromSpawn <= 280) {
+          const label =
+            c.yieldPct !== undefined
+              ? `${c.type.replace(/-ore|-geyser|-vent/g, '')} ${c.yieldPct}%`
+              : `${c.type.replace(/-ore/g, '')} (${Math.round(c.minDistFromSpawn)}m)`;
+          ctx.fillStyle = 'rgba(21, 21, 19, 0.85)';
+          const tw = ctx.measureText(label).width + 6 / cam.zoom;
+          const th = 13 / cam.zoom;
+          ctx.fillRect(c.centerX - tw / 2, c.centerY - 7 / cam.zoom - th, tw, th);
+          ctx.fillStyle = color;
+          ctx.fillText(label, c.centerX, c.centerY - 7 / cam.zoom);
+        }
+      }
+    }
+
+    // 7. Blueprint Footprint Ghost Overlay
+    if (overlays.blueprint) {
+      for (const e of rotatedBp.entities) {
+        const isBlocked = bpStats.blockedSet.has(e.entityNumber);
+        ctx.fillStyle = isBlocked ? 'rgba(224, 66, 56, 0.72)' : 'rgba(93, 184, 91, 0.62)';
+        ctx.strokeStyle = isBlocked ? '#ff7b72' : '#96f294';
+        ctx.lineWidth = 0.8 / cam.zoom;
+        const rx = blueprintPos.x + e.x - e.width / 2;
+        const ry = blueprintPos.y + e.y - e.height / 2;
+        ctx.fillRect(rx, ry, e.width, e.height);
+        ctx.strokeRect(rx, ry, e.width, e.height);
+      }
+
+      ctx.strokeStyle = bpStats.blocked > 0 ? '#ff7b72' : '#ffc45d';
+      ctx.lineWidth = 1.6 / cam.zoom;
+      ctx.strokeRect(
+        blueprintPos.x + rotatedBp.minX,
+        blueprintPos.y + rotatedBp.minY,
+        rotatedBp.width,
+        rotatedBp.height
+      );
+    }
+
+    // 8. Spawn Crosshair (0,0)
+    ctx.strokeStyle = '#ffc45d';
+    ctx.lineWidth = 2 / cam.zoom;
+    ctx.beginPath();
+    ctx.moveTo(-10, 0);
+    ctx.lineTo(10, 0);
+    ctx.moveTo(0, -10);
+    ctx.lineTo(0, 10);
+    ctx.stroke();
+
+    ctx.restore();
+  }, [preview, cam, overlays, rotatedBp, blueprintPos, bpStats]);
+
+  const screenToWorld = (clientX: number, clientY: number): [number, number] => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return [0, 0];
+    const sx = clientX - rect.left - rect.width / 2 - cam.x;
+    const sy = clientY - rect.top - rect.height / 2 - cam.y;
+    return [sx / cam.zoom, sy / cam.zoom];
+  };
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    const [wx, wy] = screenToWorld(e.clientX, e.clientY);
+    const insideBp =
+      overlays.blueprint &&
+      wx >= blueprintPos.x + rotatedBp.minX &&
+      wx <= blueprintPos.x + rotatedBp.maxX &&
+      wy >= blueprintPos.y + rotatedBp.minY &&
+      wy <= blueprintPos.y + rotatedBp.maxY;
+
+    dragRef.current = {
+      mode: insideBp ? 'bp' : 'pan',
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startCamX: cam.x,
+      startCamY: cam.y,
+      startBpX: blueprintPos.x,
+      startBpY: blueprintPos.y
+    };
+    setPanning(true);
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const [wx, wy] = screenToWorld(e.clientX, e.clientY);
+    if (preview) {
+      const { grid } = preview;
+      const gx = Math.floor((wx - grid.originX) / grid.scale);
+      const gy = Math.floor((wy - grid.originY) / grid.scale);
+      if (gx >= 0 && gx < grid.width && gy >= 0 && gy < grid.height) {
+        const pid = grid.tiles[gy * grid.width + gx];
+        setHoverWorld({ x: Math.round(wx), y: Math.round(wy), tile: grid.palette[pid] ?? 'unknown' });
+      } else {
+        setHoverWorld(null);
+      }
+    }
+
+    if (dragRef.current.mode === 'pan') {
+      setCam((c) => ({
+        ...c,
+        x: dragRef.current.startCamX + (e.clientX - dragRef.current.startClientX),
+        y: dragRef.current.startCamY + (e.clientY - dragRef.current.startClientY)
+      }));
+    } else if (dragRef.current.mode === 'bp') {
+      const dx = (e.clientX - dragRef.current.startClientX) / cam.zoom;
+      const dy = (e.clientY - dragRef.current.startClientY) / cam.zoom;
+      setBlueprintPos({
+        x: Math.round(dragRef.current.startBpX + dx),
+        y: Math.round(dragRef.current.startBpY + dy)
+      });
+    }
+  };
+
+  const onPointerUp = (e: React.PointerEvent) => {
+    dragRef.current.mode = 'none';
+    setPanning(false);
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const onWheel = (e: React.WheelEvent) => {
+    e.preventDefault();
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+    const newZoom = Math.max(0.25, Math.min(8, cam.zoom * factor));
+    const scaleRatio = newZoom / cam.zoom;
+    const mx = e.clientX - rect.left - rect.width / 2;
+    const my = e.clientY - rect.top - rect.height / 2;
+
+    setCam({
+      zoom: newZoom,
+      x: mx - (mx - cam.x) * scaleRatio,
+      y: my - (my - cam.y) * scaleRatio
+    });
+  };
+
+  const handleLoadBlueprint = async () => {
+    setBpError('');
+    try {
+      const decoded = await decodeBlueprintString(bpStringInput);
+      setBlueprint(decoded);
+      setBlueprintPos({ x: 0, y: 0 });
+    } catch (err) {
+      setBpError(err instanceof Error ? err.message : 'Invalid blueprint string');
+    }
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      className={`fsf-canvas-viewport ${panning ? 'is-panning' : ''}`}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onWheel={onWheel}
+    >
+      <canvas ref={canvasRef} style={{ width: '100%', height: '100%', display: 'block' }} />
+
+      {!preview && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'grid',
+            placeItems: 'center',
+            pointerEvents: 'none'
+          }}
+        >
+          <div className="fsf-panel" style={{ padding: '18px 24px', maxWidth: 420, textAlign: 'center' }}>
+            <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--accent-bright)', marginBottom: 6 }}>
+              No Seed Selected
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--ink-soft)', lineHeight: 1.5 }}>
+              Click <strong>Start Scan</strong> or <strong>Probe Seed</strong> in the left control panel to evaluate
+              seeds directly on your local Factorio 2.1.26 engine across all 5 Space Age surfaces.
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Blueprint Footprint Floating Bar when Blueprint overlay is enabled */}
+      {overlays.blueprint && (
+        <div
+          className="fsf-panel"
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            position: 'absolute',
+            bottom: 12,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 12,
+            padding: '8px 10px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            flexWrap: 'wrap',
+            maxWidth: 'calc(100% - 700px)'
+          }}
+        >
+          <span className="fsf-panel-title">Blueprint: {rotatedBp.label}</span>
+          <span
+            style={{
+              fontFamily: 'var(--font-plex-mono)',
+              fontSize: 11,
+              color: bpStats.blocked > 0 ? 'var(--danger)' : 'var(--ok)'
+            }}
+          >
+            {bpStats.blocked === 0
+              ? `FITS CLEAN (${bpStats.total} entities)`
+              : `${bpStats.blocked}/${bpStats.total} BLOCKED`}
+          </span>
+          <button
+            type="button"
+            className="fsf-btn"
+            onClick={() => setBlueprint(createPresetBlueprintFootprint('mall-48'))}
+          >
+            48×48 Mall
+          </button>
+          <button
+            type="button"
+            className="fsf-btn"
+            onClick={() => setBlueprint(createPresetBlueprintFootprint('city-block-100'))}
+          >
+            100×100 Block
+          </button>
+          <button
+            type="button"
+            className="fsf-btn"
+            onClick={() => setBlueprint(createPresetBlueprintFootprint('rail-grid-128'))}
+          >
+            128×128 Grid
+          </button>
+          <button type="button" className="fsf-btn" onClick={rotateBlueprint} title="Rotate 90° (R)">
+            <RotateCw size={12} /> Rotate (R)
+          </button>
+          <input
+            type="text"
+            className="fsf-input"
+            style={{ width: 170 }}
+            placeholder="Paste 0eN... blueprint"
+            value={bpStringInput}
+            onChange={(e) => setBpStringInput(e.target.value)}
+          />
+          <button type="button" className="fsf-btn fsf-btn-accent" onClick={handleLoadBlueprint}>
+            Load BP
+          </button>
+          {bpError && <span style={{ color: 'var(--danger)', fontSize: 11 }}>{bpError}</span>}
+        </div>
+      )}
+
+      {/* Bottom-center-left Viewport Controls & Coordinate Readout */}
+      <div
+        onPointerDown={(e) => e.stopPropagation()}
+        style={{
+          position: 'absolute',
+          bottom: 10,
+          left: 332,
+          zIndex: 11,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6
+        }}
+      >
+        <div className="fsf-panel" style={{ display: 'flex', gap: 3, padding: 4 }}>
+          <button
+            type="button"
+            className="fsf-btn"
+            onClick={() => setCam((c) => ({ ...c, zoom: Math.min(8, c.zoom * 1.25) }))}
+            aria-label="Zoom in"
+          >
+            <ZoomIn size={13} />
+          </button>
+          <button
+            type="button"
+            className="fsf-btn"
+            onClick={() => setCam((c) => ({ ...c, zoom: Math.max(0.25, c.zoom / 1.25) }))}
+            aria-label="Zoom out"
+          >
+            <ZoomOut size={13} />
+          </button>
+          <button type="button" className="fsf-btn" onClick={fitToView} title="Fit surface to view">
+            <Maximize2 size={13} /> Fit
+          </button>
+          <button
+            type="button"
+            className="fsf-btn"
+            onClick={() => setCam((c) => ({ ...c, x: 0, y: 0 }))}
+            title="Center on spawn (0,0)"
+          >
+            <Crosshair size={13} /> (0,0)
+          </button>
+        </div>
+
+        {hoverWorld && (
+          <div
+            className="fsf-panel"
+            style={{
+              padding: '5px 8px',
+              fontFamily: 'var(--font-plex-mono)',
+              fontSize: 11,
+              color: 'var(--ink-soft)'
+            }}
+          >
+            ({hoverWorld.x}, {hoverWorld.y}) • {hoverWorld.tile}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
