@@ -50,7 +50,7 @@ export interface WorkerRuntimeStatus {
 
 export interface ScanProgressUpdate {
   jobId: string;
-  status: 'idle' | 'running' | 'paused' | 'completed' | 'error';
+  status: 'idle' | 'running' | 'pausing' | 'paused' | 'stopping' | 'completed' | 'error';
   cursorSeed: number;
   seedsTested: number;
   seedsPassedS1: number;

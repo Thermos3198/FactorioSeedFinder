@@ -6,7 +6,8 @@ import {
 } from '../../shared/codecs/blueprintString';
 import { TileCategory, type SurfacePreviewData } from '../../shared/types/telemetry';
 import { useSeedStore } from '../state/useSeedStore';
-import { Crosshair, Maximize2, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
+import { BookOpen, ChevronUp, Crosshair, Maximize2, Play, RotateCw, Settings, ZoomIn, ZoomOut } from 'lucide-react';
+import { FsfTooltip } from './FsfTooltip';
 
 const RESOURCE_COLORS: Record<string, string> = {
   'iron-ore': '#7abbe8',
@@ -30,16 +31,40 @@ const FLUID_PATCH_TYPES = new Set([
   'fluorine-vent'
 ]);
 
-export const MapInspector: React.FC = () => {
+interface MapInspectorProps {
+  onOpenGuide?: () => void;
+  onOpenSettings?: () => void;
+}
+
+export const MapInspector: React.FC<MapInspectorProps> = ({ onOpenGuide, onOpenSettings }) => {
   const activePlanet = useSeedStore((s) => s.activePlanet);
   const selectedDetails = useSeedStore((s) => s.selectedDetails);
   const overlays = useSeedStore((s) => s.overlays);
   const blueprint = useSeedStore((s) => s.blueprint);
   const blueprintPos = useSeedStore((s) => s.blueprintPos);
   const blueprintRotation = useSeedStore((s) => s.blueprintRotation);
+  const detailsOpen = useSeedStore((s) => s.detailsOpen);
+  const install = useSeedStore((s) => s.install);
+  const settings = useSeedStore((s) => s.settings);
+  const planets = useSeedStore((s) => s.planets);
+  const presetId = useSeedStore((s) => s.presetId);
+  const presetName = useSeedStore((s) => s.presetName);
+  const exchangeTemplate = useSeedStore((s) => s.exchangeTemplate);
+  const mapGenSettingsJson = useSeedStore((s) => s.mapGenSettingsJson);
+  const mapSettingsJson = useSeedStore((s) => s.mapSettingsJson);
+  const seedStart = useSeedStore((s) => s.seedStart);
+  const seedEnd = useSeedStore((s) => s.seedEnd);
+  const randomMode = useSeedStore((s) => s.randomMode);
+  const stage1Enabled = useSeedStore((s) => s.stage1Enabled);
+  const stage1EnclosureMin = useSeedStore((s) => s.stage1EnclosureMin);
+  const activeProfile = useSeedStore((s) => s.activeProfile);
+  const scanProgress = useSeedStore((s) => s.scanProgress);
+
   const setBlueprint = useSeedStore((s) => s.setBlueprint);
   const setBlueprintPos = useSeedStore((s) => s.setBlueprintPos);
   const rotateBlueprint = useSeedStore((s) => s.rotateBlueprint);
+  const setSelectedSeed = useSeedStore((s) => s.setSelectedSeed);
+  const setSelectedDetails = useSeedStore((s) => s.setSelectedDetails);
 
   const preview: SurfacePreviewData | undefined = selectedDetails?.previews[activePlanet];
 
@@ -52,6 +77,15 @@ export const MapInspector: React.FC = () => {
   const [hoverWorld, setHoverWorld] = useState<{ x: number; y: number; tile: string } | null>(null);
   const [bpStringInput, setBpStringInput] = useState('');
   const [bpError, setBpError] = useState('');
+  const [probingDemo, setProbingDemo] = useState(false);
+  const [welcomeError, setWelcomeError] = useState('');
+  const [guideBannerDismissed, setGuideBannerDismissed] = useState(() => {
+    try {
+      return window.localStorage.getItem('fsf_guide_seen_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   const dragRef = useRef<{
     mode: 'none' | 'pan' | 'bp';
@@ -570,6 +604,58 @@ export const MapInspector: React.FC = () => {
     }
   };
 
+  const buildQuickScanConfig = () => ({
+    presetId,
+    presetName,
+    exchangeStringTemplate: exchangeTemplate,
+    mapGenSettingsJson,
+    mapSettingsJson,
+    seedStart,
+    seedEnd,
+    randomMode,
+    workerCount: settings.workerCount,
+    useCustomMods: settings.useCustomMods,
+    customModsPath: settings.customModsPath,
+    activePlanets: planets.map((p) => p.name),
+    nauvisChunkRadius: settings.nauvisChunkRadius,
+    offworldChunkRadius: settings.offworldChunkRadius,
+    stage1Enabled,
+    stage1EnclosureMin,
+    scoringProfile: activeProfile
+  });
+
+  const handleQuickStartScan = async () => {
+    setWelcomeError('');
+    try {
+      await window.fsfApi.startScan(buildQuickScanConfig());
+    } catch (err) {
+      setWelcomeError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleProbeExample = async () => {
+    setWelcomeError('');
+    setProbingDemo(true);
+    try {
+      const details = await window.fsfApi.probeSingleSeed(buildQuickScanConfig(), 61);
+      setSelectedSeed(details.seed.seed);
+      setSelectedDetails(details);
+    } catch (err) {
+      setWelcomeError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setProbingDemo(false);
+    }
+  };
+
+  const dismissBanner = () => {
+    setGuideBannerDismissed(true);
+    try {
+      window.localStorage.setItem('fsf_guide_seen_v1', '1');
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   return (
     <div
       ref={containerRef}
@@ -588,18 +674,128 @@ export const MapInspector: React.FC = () => {
             inset: 0,
             display: 'grid',
             placeItems: 'center',
-            pointerEvents: 'none'
+            pointerEvents: 'none',
+            padding: '60px 370px 40px 330px'
           }}
         >
-          <div className="fsf-panel" style={{ padding: '18px 24px', maxWidth: 420, textAlign: 'center' }}>
-            <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--accent-bright)', marginBottom: 6 }}>
-              No Seed Selected
+          <div
+            className="fsf-panel"
+            onPointerDown={(e) => e.stopPropagation()}
+            style={{
+              pointerEvents: 'auto',
+              padding: 14,
+              maxWidth: 520,
+              width: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10
+            }}
+          >
+            <div className="fsf-panel-heading" style={{ margin: '-14px -14px 4px', padding: '7px 12px' }}>
+              <span className="fsf-panel-title" style={{ fontSize: 13 }}>
+                WELCOME TO FACTORIO 2.1 SEED FINDER
+              </span>
+              <span
+                style={{
+                  fontFamily: 'var(--font-plex-mono)',
+                  fontSize: 10,
+                  color: install?.found ? 'var(--ok)' : 'var(--danger)'
+                }}
+              >
+                {install?.found ? `Factorio ${install.version} Ready` : 'Factorio Path Needed'}
+              </span>
             </div>
-            <div style={{ fontSize: 12, color: 'var(--ink-soft)', lineHeight: 1.5 }}>
-              Click <strong>Start Scan</strong> or <strong>Probe Seed</strong> in the left control panel to evaluate
-              seeds directly on your local Factorio 2.1.26 engine across all 5 Space Age surfaces.
+
+            <div style={{ fontSize: 12, color: 'var(--ink-soft)', lineHeight: 1.48 }}>
+              Find high-scoring <strong>Space Age</strong> seeds in seconds. One seed drives all five planets — screen
+              tens of seeds per second via C++ noise, then verify real oil yields, trees, choke walls, and off-world landings.
             </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 7 }}>
+              <div className="fsf-inset-box" style={{ padding: 8 }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent-bright)' }}>1. Choose Goals</div>
+                <div style={{ fontSize: 10.5, color: 'var(--muted)', marginTop: 2, lineHeight: 1.35 }}>
+                  Pick an Archetype on the left or lock sliders via <strong>Exchange String</strong>.
+                </div>
+              </div>
+              <div className="fsf-inset-box" style={{ padding: 8 }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent-bright)' }}>2. Scan or Probe</div>
+                <div style={{ fontSize: 10.5, color: 'var(--muted)', marginTop: 2, lineHeight: 1.35 }}>
+                  Run parallel workers or inspect any single seed directly.
+                </div>
+              </div>
+              <div className="fsf-inset-box" style={{ padding: 8 }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent-bright)' }}>3. Inspect & Copy</div>
+                <div style={{ fontSize: 10.5, color: 'var(--muted)', marginTop: 2, lineHeight: 1.35 }}>
+                  Check all 5 planets, test blueprints, pin finalists, and export to 2.1.
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7, alignItems: 'center' }}>
+              {install?.found ? (
+                <>
+                  <button
+                    type="button"
+                    className="fsf-btn fsf-btn-accent"
+                    disabled={scanProgress.status === 'running' || scanProgress.status === 'stopping'}
+                    onClick={() => void handleQuickStartScan()}
+                  >
+                    <Play size={12} /> Start Scan
+                  </button>
+                  <button
+                    type="button"
+                    className="fsf-btn"
+                    disabled={probingDemo}
+                    onClick={() => void handleProbeExample()}
+                  >
+                    <Crosshair size={12} /> {probingDemo ? 'Loading Seed #61...' : 'Probe Example Seed (#61)'}
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="fsf-btn fsf-btn-accent" onClick={onOpenSettings}>
+                  <Settings size={12} /> Set Factorio Path
+                </button>
+              )}
+              <button type="button" className="fsf-btn" onClick={onOpenGuide}>
+                <BookOpen size={12} /> Open Field Manual
+              </button>
+            </div>
+
+            {welcomeError && (
+              <div style={{ fontSize: 11, color: 'var(--danger)' }}>{welcomeError}</div>
+            )}
           </div>
+        </div>
+      )}
+
+      {preview && !guideBannerDismissed && (
+        <div
+          className="fsf-panel"
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            position: 'absolute',
+            bottom: 48,
+            left: 332,
+            zIndex: 11,
+            padding: '5px 9px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            maxWidth: 500,
+            fontSize: 11,
+            color: 'var(--ink-soft)'
+          }}
+        >
+          <span>
+            <strong>Tip:</strong> Hover any metric, button, or planet slot for Factorio 2.1 help.
+          </span>
+          <button type="button" className="fsf-btn" onClick={onOpenGuide}>
+            <BookOpen size={11} /> Guide
+          </button>
+          <button type="button" className="fsf-btn fsf-btn-accent" onClick={dismissBanner}>
+            Got it
+          </button>
         </div>
       )}
 
@@ -687,33 +883,40 @@ export const MapInspector: React.FC = () => {
         }}
       >
         <div className="fsf-panel" style={{ display: 'flex', gap: 3, padding: 4 }}>
-          <button
-            type="button"
-            className="fsf-btn"
-            onClick={() => setCam((c) => ({ ...c, zoom: Math.min(8, c.zoom * 1.25) }))}
-            aria-label="Zoom in"
-          >
-            <ZoomIn size={13} />
-          </button>
-          <button
-            type="button"
-            className="fsf-btn"
-            onClick={() => setCam((c) => ({ ...c, zoom: Math.max(0.25, c.zoom / 1.25) }))}
-            aria-label="Zoom out"
-          >
-            <ZoomOut size={13} />
-          </button>
-          <button type="button" className="fsf-btn" onClick={fitToView} title="Fit surface to view">
-            <Maximize2 size={13} /> Fit
-          </button>
-          <button
-            type="button"
-            className="fsf-btn"
-            onClick={() => setCam((c) => ({ ...c, x: 0, y: 0 }))}
-            title="Center on spawn (0,0)"
-          >
-            <Crosshair size={13} /> (0,0)
-          </button>
+          <FsfTooltip title="Zoom In" placement="top" content="Zoom closer into resource silhouettes and tree cover.">
+            <button
+              type="button"
+              className="fsf-btn"
+              onClick={() => setCam((c) => ({ ...c, zoom: Math.min(8, c.zoom * 1.25) }))}
+              aria-label="Zoom in"
+            >
+              <ZoomIn size={13} />
+            </button>
+          </FsfTooltip>
+          <FsfTooltip title="Zoom Out" placement="top" content="Zoom out across the scanned chunk radius.">
+            <button
+              type="button"
+              className="fsf-btn"
+              onClick={() => setCam((c) => ({ ...c, zoom: Math.max(0.25, c.zoom / 1.25) }))}
+              aria-label="Zoom out"
+            >
+              <ZoomOut size={13} />
+            </button>
+          </FsfTooltip>
+          <FsfTooltip title="Fit Surface" placement="top" content="Reset pan and zoom so the full scanned surface fits inside the viewport.">
+            <button type="button" className="fsf-btn" onClick={fitToView}>
+              <Maximize2 size={13} /> Fit
+            </button>
+          </FsfTooltip>
+          <FsfTooltip title="Center Spawn (0,0)" placement="top" content="Center viewport on the landing zone origin (0,0).">
+            <button
+              type="button"
+              className="fsf-btn"
+              onClick={() => setCam((c) => ({ ...c, x: 0, y: 0 }))}
+            >
+              <Crosshair size={13} /> (0,0)
+            </button>
+          </FsfTooltip>
         </div>
 
         {hoverWorld && (
@@ -729,6 +932,50 @@ export const MapInspector: React.FC = () => {
             ({hoverWorld.x}, {hoverWorld.y}) • {hoverWorld.tile}
           </div>
         )}
+      </div>
+
+      {/* Collapsible Bottom-Right Map Legend */}
+      <div
+        onPointerDown={(e) => e.stopPropagation()}
+        style={{
+          position: 'absolute',
+          bottom: 10,
+          right: detailsOpen ? 368 : 12,
+          zIndex: 11
+        }}
+      >
+        <details className="fsf-panel fsf-map-legend">
+          <summary>
+            <span>Map Legend</span>
+            <ChevronUp size={12} color="#9d9584" />
+          </summary>
+          <div className="fsf-legend-list">
+            <div className="fsf-legend-row">
+              <span className="fsf-legend-swatch" style={{ background: '#4cd4e8' }} />
+              <span>Cyan line: Min-cut choke wall</span>
+            </div>
+            <div className="fsf-legend-row">
+              <span className="fsf-legend-swatch" style={{ background: '#5db85b' }} />
+              <span>Green tint: Safe interior / plateau</span>
+            </div>
+            <div className="fsf-legend-row">
+              <span className="fsf-legend-swatch" style={{ background: '#2e7d24' }} />
+              <span>Forest canopy (amber/red on ore)</span>
+            </div>
+            <div className="fsf-legend-row">
+              <span className="fsf-legend-swatch" style={{ background: '#ffc45d' }} />
+              <span>Amber ⚠: Mixed/touching ore tiles</span>
+            </div>
+            <div className="fsf-legend-row">
+              <span className="fsf-legend-swatch" style={{ background: '#d9534f' }} />
+              <span>Red: Biter nests / Demolisher zone</span>
+            </div>
+            <div className="fsf-legend-row">
+              <span className="fsf-legend-swatch" style={{ background: '#e352f5' }} />
+              <span>Purple dots: Crude oil / fluid vents</span>
+            </div>
+          </div>
+        </details>
       </div>
     </div>
   );

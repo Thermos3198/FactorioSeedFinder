@@ -19,8 +19,8 @@ export class ScanCoordinator {
   private pool: FactorioWorkerPool;
   private db: SeedDatabaseStore;
   private analysisPool = new SpatialAnalysisPool();
-  private running = false;
-  private paused = false;
+  private phase: ScanProgressUpdate['status'] = 'idle';
+  private activeLoopPromise: Promise<void> | null = null;
   private activeJobId = '';
   private activeConfig: ScanConfig | null = null;
   private cursorSeed = 1;
@@ -56,7 +56,15 @@ export class ScanCoordinator {
   }
 
   isRunning(): boolean {
-    return this.running;
+    return this.phase === 'running' || this.phase === 'pausing' || this.phase === 'stopping';
+  }
+
+  getPhase(): ScanProgressUpdate['status'] {
+    return this.phase;
+  }
+
+  emitCurrentProgress(): void {
+    this.emitProgress(this.phase);
   }
 
   async shutdown(): Promise<void> {
@@ -108,6 +116,14 @@ export class ScanCoordinator {
 
   private maybeFlushAndEmit(config: ScanConfig, force = false, statusOverride?: ScanProgressUpdate['status']): void {
     const now = Date.now();
+    const effectiveStatus = statusOverride ?? this.phase;
+    const persistedStatus =
+      effectiveStatus === 'stopping'
+        ? 'idle'
+        : effectiveStatus === 'pausing'
+        ? 'paused'
+        : effectiveStatus;
+
     if (force || now - this.lastFlushMs >= DB_FLUSH_INTERVAL_MS) {
       this.lastFlushMs = now;
       const batch = this.pendingDbWrites.splice(0, this.pendingDbWrites.length);
@@ -117,7 +133,7 @@ export class ScanCoordinator {
         seedStart: config.seedStart,
         seedEnd: config.seedEnd,
         cursorSeed: this.cursorSeed,
-        status: statusOverride ?? (this.running ? 'running' : this.paused ? 'paused' : 'idle'),
+        status: persistedStatus,
         seedsTested: this.seedsTested,
         seedsPassedS1: this.seedsPassedS1,
         seedsScoredS2: this.seedsScoredS2,
@@ -126,7 +142,7 @@ export class ScanCoordinator {
     }
     if (force || now - this.lastEmitMs >= 180) {
       this.lastEmitMs = now;
-      this.emitProgress(statusOverride ?? 'running');
+      this.emitProgress(effectiveStatus);
     }
   }
 
@@ -239,8 +255,15 @@ export class ScanCoordinator {
       seedsScoredS2: number;
     }
   ): Promise<string> {
-    this.running = true;
-    this.paused = false;
+    if (this.activeLoopPromise) {
+      if (this.phase !== 'stopping') {
+        this.phase = 'stopping';
+        this.emitProgress('stopping');
+      }
+      await this.activeLoopPromise;
+    }
+
+    this.phase = 'running';
     this.activeConfig = config;
     this.activeJobId = resumeFromJob?.jobId ?? `job_${Date.now()}`;
     this.cursorSeed = resumeFromJob?.cursorSeed ?? config.seedStart;
@@ -261,7 +284,12 @@ export class ScanCoordinator {
 
     this.emitProgress('running');
 
-    void this.runLoop(config, poolOpts);
+    const loopPromise = this.runLoop(config, poolOpts).finally(() => {
+      if (this.activeLoopPromise === loopPromise) {
+        this.activeLoopPromise = null;
+      }
+    });
+    this.activeLoopPromise = loopPromise;
     return this.activeJobId;
   }
 
@@ -279,6 +307,13 @@ export class ScanCoordinator {
         customModsPath: config.customModsPath
       });
 
+      if (this.getPhase() !== 'running') {
+        const cur = this.getPhase();
+        this.phase = cur === 'pausing' ? 'paused' : 'idle';
+        this.maybeFlushAndEmit(config, true, this.phase);
+        return;
+      }
+
       this.startTimeMs = Date.now();
       this.lastFlushMs = Date.now();
       this.lastEmitMs = Date.now();
@@ -292,8 +327,7 @@ export class ScanCoordinator {
       const discardFailures = config.stage1Enabled && hasGates;
 
       const workerTasks = workers.map(async (worker, workerIdx) => {
-        while (this.running && !this.paused) {
-          // Periodically hydrate Top-25 leaderboard seeds to crisp step=2 previews
+        while (this.getPhase() === 'running') {
           if (workerIdx === 0 && this.highResUpgradeQueue.length > 0) {
             const upgradeSeed = this.highResUpgradeQueue.shift()!;
             if (!this.upgradedHighResSeeds.has(upgradeSeed)) {
@@ -308,6 +342,7 @@ export class ScanCoordinator {
                   offworldChunkRadius: config.offworldChunkRadius,
                   tileStep: 2
                 });
+                if (this.getPhase() === 'stopping') break;
                 const analyzed = await this.analysisPool.analyzeCandidates({
                   candidates: [{ seed: upgradeSeed, surfaces }],
                   presetId: config.presetId,
@@ -332,6 +367,8 @@ export class ScanCoordinator {
             }
           }
 
+          if (this.getPhase() !== 'running') break;
+
           const batchSize = config.stage1Enabled ? SCAN_BATCH_SIZE : 4;
           const batch = this.nextSeedBatch(config, batchSize);
           if (batch.length === 0) break;
@@ -348,6 +385,9 @@ export class ScanCoordinator {
             tileStep: 4
           });
 
+          // Discard tail work immediately on hard stop so we never bounce back to 'running'
+          if (this.getPhase() === 'stopping') break;
+
           this.recordTested(scanRes.tested);
           this.seedsPassedS1 += scanRes.s1_passed;
 
@@ -361,6 +401,8 @@ export class ScanCoordinator {
               discardGateFailures: discardFailures,
               serializePreviews: true
             });
+
+            if (this.getPhase() === 'stopping') break;
 
             for (const item of analyzedList) {
               if (!item.record) continue;
@@ -382,35 +424,56 @@ export class ScanCoordinator {
 
       await Promise.all(workerTasks);
 
-      const finalStatus = this.paused ? 'paused' : this.running ? 'completed' : 'idle';
-      this.running = false;
-      this.maybeFlushAndEmit(config, true, finalStatus);
+      const exitPhase = this.getPhase();
+      if (exitPhase === 'stopping') {
+        this.phase = 'idle';
+      } else if (exitPhase === 'pausing') {
+        this.phase = 'paused';
+      } else if (exitPhase === 'running') {
+        this.phase = 'completed';
+      }
+
+      this.maybeFlushAndEmit(config, true, this.phase);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      this.running = false;
+      this.phase = 'error';
       this.maybeFlushAndEmit(config, true, 'error');
       this.emitProgress('error', msg);
     }
   }
 
   pauseScan(): void {
-    if (!this.running) return;
-    this.paused = true;
-    this.running = false;
-    if (this.activeConfig) {
-      this.maybeFlushAndEmit(this.activeConfig, true, 'paused');
-    } else {
-      this.emitProgress('paused');
+    if (this.phase !== 'running') return;
+    if (!this.activeLoopPromise) {
+      this.phase = 'paused';
+      if (this.activeConfig) {
+        this.maybeFlushAndEmit(this.activeConfig, true, 'paused');
+      } else {
+        this.emitProgress('paused');
+      }
+      return;
     }
+    this.phase = 'pausing';
+    this.emitProgress('pausing');
   }
 
   async stopScan(): Promise<void> {
-    this.paused = false;
-    this.running = false;
-    if (this.activeConfig) {
-      this.maybeFlushAndEmit(this.activeConfig, true, 'idle');
-    } else {
-      this.emitProgress('idle');
+    if (this.activeLoopPromise) {
+      if (this.phase !== 'stopping') {
+        this.phase = 'stopping';
+        this.emitProgress('stopping');
+      }
+      await this.activeLoopPromise;
+      return;
+    }
+
+    if (this.phase !== 'idle') {
+      this.phase = 'idle';
+      if (this.activeConfig) {
+        this.maybeFlushAndEmit(this.activeConfig, true, 'idle');
+      } else {
+        this.emitProgress('idle');
+      }
     }
   }
 }

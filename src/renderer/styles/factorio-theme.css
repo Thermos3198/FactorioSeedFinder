@@ -153,9 +153,35 @@ textarea:focus-visible {
   box-shadow: 0 0 8px rgba(107, 224, 102, 0.85);
 }
 
+.fsf-led.is-busy {
+  background: var(--warn);
+  box-shadow: 0 0 8px rgba(229, 184, 59, 0.9);
+  animation: fsf-pulse 0.9s ease-in-out infinite;
+}
+
 .fsf-led.is-error {
   background: var(--danger);
   box-shadow: 0 0 8px rgba(217, 83, 79, 0.85);
+}
+
+@keyframes fsf-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes fsf-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.fsf-spin {
+  animation: fsf-spin 0.9s linear infinite;
 }
 
 .fsf-version-pill {
@@ -609,4 +635,129 @@ dialog.fsf-dialog::backdrop {
   background: rgba(12, 12, 11, 0.72);
   overflow: hidden;
   overscroll-behavior: contain;
+}
+
+/* Factorio-styled Top-Layer Tooltip & Toggletip */
+.fsf-tooltip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  width: max-content;
+  max-width: 285px;
+  border: 2px solid #0e0e0d;
+  border-radius: 2px;
+  background: #232220;
+  box-shadow: inset 0 0 0 1px #5c574f, 0 10px 26px rgba(0, 0, 0, 0.82);
+  color: var(--ink-soft);
+  font-family: var(--font-factorio);
+  font-size: 11.5px;
+  line-height: 1.42;
+  pointer-events: auto;
+}
+
+.fsf-tooltip-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  background: linear-gradient(90deg, #5c4624, #383229);
+  border-bottom: 1px solid #121210;
+  color: var(--accent-bright);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-shadow: 0 1px #000;
+}
+
+.fsf-tooltip-badge {
+  padding: 1px 5px;
+  background: rgba(15, 15, 14, 0.65);
+  border: 1px solid #161513;
+  color: var(--cyan);
+  font-family: var(--font-plex-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.fsf-tooltip-body {
+  padding: 6px 8px 7px;
+  color: var(--ink-soft);
+}
+
+.fsf-helptip-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-inset);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.08);
+  color: var(--muted);
+  font-family: var(--font-plex-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: help;
+  transition: 80ms color, 80ms border-color, 80ms background-color;
+}
+
+.fsf-helptip-btn:hover,
+.fsf-helptip-btn:focus-visible {
+  color: var(--accent-bright);
+  border-color: var(--accent);
+  background: #332c22;
+}
+
+/* Collapsible Map Legend */
+.fsf-map-legend {
+  padding: 5px 8px;
+  font-size: 11px;
+  max-width: 245px;
+}
+
+.fsf-map-legend summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 11px;
+  color: var(--ink);
+  user-select: none;
+}
+
+.fsf-map-legend summary::-webkit-details-marker {
+  display: none;
+}
+
+.fsf-legend-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-light);
+}
+
+.fsf-legend-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 10.5px;
+  color: var(--ink-soft);
+}
+
+.fsf-legend-swatch {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+  border: 1px solid #0e0e0d;
 }

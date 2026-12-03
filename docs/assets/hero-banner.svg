@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-label="Factorio 2.1 Seed Finder Banner">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1b1a18"/>
+      <stop offset="55%" stop-color="#262421"/>
+      <stop offset="100%" stop-color="#191816"/>
+    </linearGradient>
+    <linearGradient id="amber" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#d9821b"/>
+      <stop offset="50%" stop-color="#ffc45d"/>
+      <stop offset="100%" stop-color="#d9821b"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#b4a47e" stroke-opacity="0.08" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="glow" cx="78%" cy="48%" r="40%">
+      <stop offset="0%" stop-color="#d9821b" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#d9821b" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1200" height="300" fill="url(#bg)"/>
+  <rect width="1200" height="300" fill="url(#grid)"/>
+  <rect width="1200" height="300" fill="url(#glow)"/>
+  <rect x="6" y="6" width="1188" height="288" fill="none" stroke="#57534c" stroke-width="1.5"/>
+  <rect x="0" y="0" width="1200" height="4" fill="url(#amber)"/>
+
+  <!-- Right-side schematic min-cut radar illustration -->
+  <g transform="translate(955, 150)">
+    <circle r="108" fill="#171614" stroke="#45413a" stroke-width="1.5"/>
+    <circle r="76" fill="none" stroke="#3a3731" stroke-dasharray="5 5" stroke-width="1.2"/>
+    <circle r="44" fill="none" stroke="#3a3731" stroke-width="1"/>
+    <line x1="-108" y1="0" x2="108" y2="0" stroke="#33302b" stroke-width="1"/>
+    <line x1="0" y1="-108" x2="0" y2="108" stroke="#33302b" stroke-width="1"/>
+
+    <!-- Simulated enclosed basin + cyan choke lines -->
+    <polygon points="-38,-48 34,-54 58,-12 42,46 -22,56 -56,14" fill="#5db85b" fill-opacity="0.16" stroke="#4cd4e8" stroke-width="2.5"/>
+    <circle cx="-18" cy="-14" r="6" fill="#7abbe8"/>
+    <circle cx="16" cy="18" r="5" fill="#ed8442"/>
+    <circle cx="-24" cy="24" r="4" fill="#e352f5"/>
+    <circle cx="0" cy="0" r="3" fill="#ffc45d"/>
+  </g>
+
+  <!-- Title & Copy -->
+  <g transform="translate(56, 74)">
+    <rect x="0" y="0" width="10" height="10" fill="#6be066" stroke="#111" stroke-width="1.5"/>
+    <text x="20" y="10" fill="#ffc45d" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700" letter-spacing="2">FACTORIO 2.1 SPACE AGE • DESKTOP WORKBENCH</text>
+
+    <text x="0" y="66" fill="#f2e7ca" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="46" font-weight="800" letter-spacing="1">FACTORIO 2.1 SEED FINDER</text>
+    <text x="0" y="102" fill="#d0c4a8" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="18">
+      Two-stage C++ noise &amp; parallel headless 2.1 scanner, min-cut defense solver &amp; 5-planet inspector.
+    </text>
+
+    <!-- 5 Planet Pills -->
+    <g transform="translate(0, 134)" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600">
+      <rect x="0" y="0" width="96" height="28" rx="2" fill="#2e2c28" stroke="#5db85b" stroke-width="1.2"/>
+      <text x="48" y="18" text-anchor="middle" fill="#a8e6a6">NAUVIS</text>
+
+      <rect x="108" y="0" width="110" height="28" rx="2" fill="#2e2c28" stroke="#e07b42" stroke-width="1.2"/>
+      <text x="163" y="18" text-anchor="middle" fill="#f5b48c">VULCANUS</text>
+
+      <rect x="230" y="0" width="104" height="28" rx="2" fill="#2e2c28" stroke="#b48ee8" stroke-width="1.2"/>
+      <text x="282" y="18" text-anchor="middle" fill="#d8c4f7">FULGORA</text>
+
+      <rect x="346" y="0" width="92" height="28" rx="2" fill="#2e2c28" stroke="#78d468" stroke-width="1.2"/>
+      <text x="392" y="18" text-anchor="middle" fill="#b4f0a8">GLEBA</text>
+
+      <rect x="450" y="0" width="96" height="28" rx="2" fill="#2e2c28" stroke="#4cd4e8" stroke-width="1.2"/>
+      <text x="498" y="18" text-anchor="middle" fill="#9cecf7">AQUILO</text>
+    </g>
+  </g>
+</svg>

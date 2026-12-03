@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 220" width="1100" height="220" role="img" aria-label="Two-Stage Hybrid Factorio 2.1 Seed Scanning Pipeline">
+  <defs>
+    <linearGradient id="pbg" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#191918"/>
+      <stop offset="100%" stop-color="#22211e"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#ffc45d"/>
+    </marker>
+  </defs>
+
+  <rect width="1100" height="220" rx="6" fill="url(#pbg)" stroke="#47433c" stroke-width="1.5"/>
+
+  <!-- Box 1 -->
+  <g transform="translate(24, 34)">
+    <rect width="225" height="152" rx="3" fill="#2b2a27" stroke="#d9821b" stroke-width="1.8"/>
+    <rect width="225" height="28" rx="2" fill="#4f3d23"/>
+    <text x="12" y="19" fill="#ffc45d" font-family="ui-monospace, monospace" font-size="12" font-weight="700">1. STAGE 1 NOISE FILTER</text>
+    <text x="12" y="54" fill="#f2e7ca" font-family="system-ui, sans-serif" font-size="13" font-weight="700">Zero-Chunk C++ Probes</text>
+    <text x="12" y="76" fill="#d0c4a8" font-family="system-ui, sans-serif" font-size="11.5">• Nauvis land &amp; oil mounds</text>
+    <text x="12" y="96" fill="#d0c4a8" font-family="system-ui, sans-serif" font-size="11.5">• Lazy Fulgora/Gleba/Vulcanus</text>
+    <text x="12" y="116" fill="#d0c4a8" font-family="system-ui, sans-serif" font-size="11.5">• Mutated surface reuse (~2.8ms)</text>
+    <text x="12" y="139" fill="#6be066" font-family="ui-monospace, monospace" font-size="11">Discards ~80–99% bad seeds</text>
+  </g>
+
+  <line x1="252" y1="110" x2="292" y2="110" stroke="#ffc45d" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Box 2 -->
+  <g transform="translate(296, 34)">
+    <rect width="242" height="152" rx="3" fill="#2b2a27" stroke="#5db85b" stroke-width="1.8"/>
+    <rect width="242" height="28" rx="2" fill="#2c4429"/>
+    <text x="12" y="19" fill="#9de89a" font-family="ui-monospace, monospace" font-size="12" font-weight="700">2. HEADLESS 2.1 POOL</text>
+    <text x="12" y="54" fill="#f2e7ca" font-family="system-ui, sans-serif" font-size="13" font-weight="700">Bounded Exact Generation</text>
+    <text x="12" y="76" fill="#d0c4a8" font-family="system-ui, sans-serif" font-size="11.5">• Fused 24-seed RCON batches</text>
+    <text x="12" y="96" fill="#d0c4a8" font-family="system-ui, sans-serif" font-size="11.5">• Early In-Lua entity gate abort</text>
+    <text x="12" y="116" fill="#d0c4a8" font-family="system-ui, sans-serif" font-size="11.5">• Catches oil RNG, trees &amp; nests</text>
+    <text x="12" y="139" fill="#4cd4e8" font-family="ui-monospace, monospace" font-size="11">step=4 scan → step=2 Top-K</text>
+  </g>
+
+  <line x1="541" y1="110" x2="581" y2="110" stroke="#ffc45d" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Box 3 -->
+  <g transform="translate(585, 34)">
+    <rect width="235" height="152" rx="3" fill="#2b2a27" stroke="#4cd4e8" stroke-width="1.8"/>
+    <rect width="235" height="28" rx="2" fill="#223e44"/>
+    <text x="12" y="19" fill="#82e8f5" font-family="ui-monospace, monospace" font-size="12" font-weight="700">3. WORKER THREADS</text>
+    <text x="12" y="54" fill="#f2e7ca" font-family="system-ui, sans-serif" font-size="13" font-weight="700">Graph &amp; Spatial Scorer</text>
+    <text x="12" y="76" fill="#d0c4a8" font-family="system-ui, sans-serif" font-size="11.5">• Dinic max-flow min-cut walls</text>
+    <text x="12" y="96" fill="#d0c4a8" font-family="system-ui, sans-serif" font-size="11.5">• Mixed ore &amp; tree-on-ore check</text>
+    <text x="12" y="116" fill="#d0c4a8" font-family="system-ui, sans-serif" font-size="11.5">• Fulgora rail union-find + Gleba</text>
+    <text x="12" y="139" fill="#ffc45d" font-family="ui-monospace, monospace" font-size="11">Offloaded off UI main thread</text>
+  </g>
+
+  <line x1="823" y1="110" x2="863" y2="110" stroke="#ffc45d" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Box 4 -->
+  <g transform="translate(867, 34)">
+    <rect width="208" height="152" rx="3" fill="#2b2a27" stroke="#b48ee8" stroke-width="1.8"/>
+    <rect width="208" height="28" rx="2" fill="#3a2f4d"/>
+    <text x="12" y="19" fill="#dac4ff" font-family="ui-monospace, monospace" font-size="12" font-weight="700">4. SQLITE &amp; UI</text>
+    <text x="12" y="54" fill="#f2e7ca" font-family="system-ui, sans-serif" font-size="13" font-weight="700">Instant Atlas &amp; Diff</text>
+    <text x="12" y="76" fill="#d0c4a8" font-family="system-ui, sans-serif" font-size="11.5">• Batched 250ms WAL commits</text>
+    <text x="12" y="96" fill="#d0c4a8" font-family="system-ui, sans-serif" font-size="11.5">• Sub-second formula re-rank</text>
+    <text x="12" y="116" fill="#d0c4a8" font-family="system-ui, sans-serif" font-size="11.5">• 2.1 exchange string export</text>
+    <text x="12" y="139" fill="#9de89a" font-family="ui-monospace, monospace" font-size="11">1×1 ore + radar diff view</text>
+  </g>
+</svg>

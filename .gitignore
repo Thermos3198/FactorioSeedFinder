@@ -2,8 +2,11 @@ node_modules/
 out/
 dist/
 .vite/
+*.tsbuildinfo
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+*.log
+coverage/
 .DS_Store
 Thumbs.db

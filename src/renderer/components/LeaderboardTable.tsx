@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Star } from 'lucide-react';
 import { useSeedStore } from '../state/useSeedStore';
+import { FsfTooltip } from './FsfTooltip';
 import type { SeedRecord } from '../../shared/types/telemetry';
 
 type SortKey = 'score' | 'seed' | 'wall' | 'oil';
@@ -106,24 +107,37 @@ export const LeaderboardTable: React.FC = () => {
           <thead>
             <tr>
               <th scope="col" aria-sort={sortKey === 'seed' ? sortDir : undefined}>
-                <button type="button" aria-description="Sortable" onClick={() => toggleSort('seed', 'Seed')}>
-                  Seed <span className="sort-arrow" aria-hidden="true" />
-                </button>
+                <FsfTooltip title="Map Seed" placement="top" content="32-bit Factorio map generator seed. Click a row to inspect all 5 Space Age surfaces.">
+                  <button type="button" aria-description="Sortable" onClick={() => toggleSort('seed', 'Seed')}>
+                    Seed <span className="sort-arrow" aria-hidden="true" />
+                  </button>
+                </FsfTooltip>
               </th>
               <th scope="col" aria-sort={sortKey === 'score' ? sortDir : undefined}>
-                <button type="button" aria-description="Sortable" onClick={() => toggleSort('score', 'Score')}>
-                  Score <span className="sort-arrow" aria-hidden="true" />
-                </button>
+                <FsfTooltip
+                  title="Composite Archetype Score"
+                  badge="0–100"
+                  placement="top"
+                  content="Green ≥ 75 (Strong match), Amber (Passed all Hard Gates), Red (Failed a Hard Gate — capped below passing seeds)."
+                >
+                  <button type="button" aria-description="Sortable" onClick={() => toggleSort('score', 'Score')}>
+                    Score <span className="sort-arrow" aria-hidden="true" />
+                  </button>
+                </FsfTooltip>
               </th>
               <th scope="col" aria-sort={sortKey === 'wall' ? sortDir : undefined}>
-                <button type="button" aria-description="Sortable" onClick={() => toggleSort('wall', 'Wall')}>
-                  Wall <span className="sort-arrow" aria-hidden="true" />
-                </button>
+                <FsfTooltip title="Min-Cut Choke Wall" badge="Lower = Better" placement="top" content="Shortest wall length (in tiles) needed to enclose Nauvis spawn using water & cliffs as natural barriers.">
+                  <button type="button" aria-description="Sortable" onClick={() => toggleSort('wall', 'Wall')}>
+                    Wall <span className="sort-arrow" aria-hidden="true" />
+                  </button>
+                </FsfTooltip>
               </th>
               <th scope="col" aria-sort={sortKey === 'oil' ? sortDir : undefined}>
-                <button type="button" aria-description="Sortable" onClick={() => toggleSort('oil', 'Oil')}>
-                  Oil% <span className="sort-arrow" aria-hidden="true" />
-                </button>
+                <FsfTooltip title="Starter Crude Oil Yield" badge="Higher = Better" placement="top" content="Combined yield % of the best starter crude-oil cluster (100% = one normal pumpjack).">
+                  <button type="button" aria-description="Sortable" onClick={() => toggleSort('oil', 'Oil')}>
+                    Oil% <span className="sort-arrow" aria-hidden="true" />
+                  </button>
+                </FsfTooltip>
               </th>
               <th scope="col">Pin</th>
             </tr>
@@ -131,8 +145,8 @@ export const LeaderboardTable: React.FC = () => {
           <tbody>
             {sorted.length === 0 ? (
               <tr>
-                <td colSpan={5} style={{ textAlign: 'center', color: 'var(--muted)', padding: '18px 8px' }}>
-                  No scored seeds yet.
+                <td colSpan={5} style={{ textAlign: 'center', color: 'var(--muted)', padding: '18px 8px', whiteSpace: 'normal', lineHeight: 1.45 }}>
+                  No verified seeds in this preset yet — click <strong>Start Scan</strong> or <strong>Probe Seed</strong> above.
                 </td>
               </tr>
             ) : (

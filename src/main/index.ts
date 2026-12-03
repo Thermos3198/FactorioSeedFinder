@@ -12,8 +12,7 @@ import { PLANET_LABELS, CORE_PLANETS } from '../shared/types/telemetry';
 import type {
   AppSettingsState,
   PlanetMetadata,
-  ScanConfig,
-  ScanProgressUpdate
+  ScanConfig
 } from '../shared/types/ipc';
 
 protocol.registerSchemesAsPrivileged([
@@ -483,21 +482,10 @@ app.whenReady().then(async () => {
 
   registerFactorioIconProtocol(() => cachedInstall?.dataPath ?? '');
 
-  workerPool = new FactorioWorkerPool((statuses) => {
+  workerPool = new FactorioWorkerPool(() => {
     if (mainWindow && !mainWindow.isDestroyed()) {
-      const progress: ScanProgressUpdate = {
-        jobId: '',
-        status: coordinator?.isRunning() ? 'running' : 'idle',
-        cursorSeed: 0,
-        seedsTested: 0,
-        seedsPassedS1: 0,
-        seedsScoredS2: 0,
-        seedsPerSec: 0,
-        s1PassRatePct: 0,
-        workers: statuses
-      };
-      if (!coordinator?.isRunning()) {
-        mainWindow.webContents.send('fsf:scanProgress', progress);
+      if (coordinator && !coordinator.isRunning()) {
+        coordinator.emitCurrentProgress();
       }
     }
   });

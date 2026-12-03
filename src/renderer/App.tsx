@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  CircleHelp,
   FileCode2,
   Sliders,
   Settings,
@@ -19,14 +20,54 @@ import { MapInspector } from './components/MapInspector';
 import { DetailsDrawer } from './components/DetailsDrawer';
 import { PinboardDiff } from './components/PinboardDiff';
 import { ExchangeModal, FormulaModal, SettingsModal } from './components/Modals';
+import { GuideModal } from './components/GuideModal';
+import { FsfTooltip } from './components/FsfTooltip';
 
-const OVERLAY_SLOTS: Array<{ key: keyof OverlayToggles; title: string; icon: React.ReactNode }> = [
-  { key: 'terrain', title: 'Terrain & Biomes', icon: <Layers size={18} /> },
-  { key: 'safeMask', title: 'Safe Interior / Plateau / Rail-Linked Mask', icon: <Shield size={18} /> },
-  { key: 'chokeAndPaths', title: 'Min-Cut Choke Walls / Rail Links / Gleba Path', icon: <Waypoints size={18} /> },
-  { key: 'resources', title: 'Resources & Fluid Yield % Badges', icon: <Gem size={18} /> },
-  { key: 'heatmapsAndTerritories', title: 'Pollution Absorption / Demolisher Territories', icon: <Flame size={18} /> },
-  { key: 'blueprint', title: 'Blueprint Footprint Tester', icon: <LayoutGrid size={18} /> }
+const PLANET_HINTS: Record<string, string> = {
+  nauvis: 'Homeworld: water/cliff choke walls, acid-safe oil, starter ore quality, and pollution trees.',
+  vulcanus: 'Volcanic terrain, safe starting plateau, Coal/Calcite/Acid triad, and Demolisher territories.',
+  fulgora: 'Oil oceans, contiguous vault plateaus, <=16-tile elevated rail spans, and scrap density.',
+  gleba: 'Yumako-to-Jellynut spoilage distance, dry buildable corridor, Stone, and Pentapod egg clearance.',
+  aquilo: 'Clustered frozen islands and heat-pipe/pipeline span across Oil, Lithium Brine, and Fluorine.'
+};
+
+const OVERLAY_SLOTS: Array<{ key: keyof OverlayToggles; title: string; desc: string; icon: React.ReactNode }> = [
+  {
+    key: 'terrain',
+    title: 'Terrain & Forests',
+    desc: 'Renders Factorio 2.1 terrain tiles, water/lava boundaries, cliffs, and dense tree canopies.',
+    icon: <Layers size={18} />
+  },
+  {
+    key: 'safeMask',
+    title: 'Safe Zone / Rail Mask',
+    desc: 'Highlights defended Nauvis basin, Demolisher-free Vulcanus plateau, or rail-linked Fulgora islands.',
+    icon: <Shield size={18} />
+  },
+  {
+    key: 'chokeAndPaths',
+    title: 'Walls, Rail Bridges & Paths',
+    desc: 'Overlays cyan min-cut choke walls, Fulgora rail links, Gleba marsh vector, and Aquilo pipe MST.',
+    icon: <Waypoints size={18} />
+  },
+  {
+    key: 'resources',
+    title: 'Resources & Yield Badges',
+    desc: 'Draws 1x1 ore patch silhouettes, amber mixed-ore alerts, and fluid yield % badges.',
+    icon: <Gem size={18} />
+  },
+  {
+    key: 'heatmapsAndTerritories',
+    title: 'Pollution & Demolishers',
+    desc: 'Shows green tree/chunk pollution absorption on Nauvis or Demolisher territory polygons on Vulcanus.',
+    icon: <Flame size={18} />
+  },
+  {
+    key: 'blueprint',
+    title: 'Blueprint Footprint Tester',
+    desc: 'Drop & drag a 48x48 Mall, 100x100 City Block, or custom 0eN... blueprint onto spawn to check fit.',
+    icon: <LayoutGrid size={18} />
+  }
 ];
 
 export const App: React.FC = () => {
@@ -58,6 +99,7 @@ export const App: React.FC = () => {
   const [exchangeOpen, setExchangeOpen] = useState(false);
   const [formulaOpen, setFormulaOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -112,9 +154,30 @@ export const App: React.FC = () => {
     };
   }, [presetId, setInstall, setSettings, setSeeds, setPinnedSeeds, setSelectedSeed, setSelectedDetails, setPlanets, setScanProgress, upsertScoredSeed]);
 
+  // Global '?' shortcut opens Field Manual
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === '?' &&
+        !(
+          e.target instanceof HTMLInputElement ||
+          e.target instanceof HTMLTextAreaElement ||
+          e.target instanceof HTMLSelectElement
+        )
+      ) {
+        e.preventDefault();
+        setGuideOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const ledClass =
     scanProgress.status === 'running'
       ? 'fsf-led is-running'
+      : scanProgress.status === 'stopping' || scanProgress.status === 'pausing'
+      ? 'fsf-led is-busy'
       : scanProgress.status === 'error'
       ? 'fsf-led is-error'
       : 'fsf-led';
@@ -138,44 +201,64 @@ export const App: React.FC = () => {
 
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
           <div className="fsf-segmented" role="group" aria-label="Workspace View">
-            <button
-              type="button"
-              aria-pressed={activeView === 'inspector'}
-              onClick={() => setActiveView('inspector')}
-            >
-              Map Inspector
-            </button>
-            <button
-              type="button"
-              aria-pressed={activeView === 'pinboard'}
-              onClick={() => setActiveView('pinboard')}
-            >
-              Pinboard & Diff ({pinnedSeeds.length})
-            </button>
+            <FsfTooltip title="Map Inspector" placement="bottom" content="Interactive 5-planet canvas with choke walls, ore patches, and blueprint fit testing.">
+              <button
+                type="button"
+                aria-pressed={activeView === 'inspector'}
+                onClick={() => setActiveView('inspector')}
+              >
+                Map Inspector
+              </button>
+            </FsfTooltip>
+            <FsfTooltip title="Pinboard & Diff" placement="bottom" content="Compare 2 to 4 starred finalist seeds side-by-side across radar charts and every metric.">
+              <button
+                type="button"
+                aria-pressed={activeView === 'pinboard'}
+                onClick={() => setActiveView('pinboard')}
+              >
+                Pinboard & Diff ({pinnedSeeds.length})
+              </button>
+            </FsfTooltip>
           </div>
 
-          <button type="button" className="fsf-btn" onClick={() => setExchangeOpen(true)}>
-            <FileCode2 size={13} /> Exchange String
-          </button>
-          <button type="button" className="fsf-btn" onClick={() => setFormulaOpen(true)}>
-            <Sliders size={13} /> Formula & Gates
-          </button>
-          <button type="button" className="fsf-btn" onClick={() => setSettingsOpen(true)}>
-            <Settings size={13} /> Settings
-          </button>
-          <button
-            type="button"
-            className="fsf-btn"
-            onClick={() => setDetailsOpen(!detailsOpen)}
-            title="Toggle details drawer"
-          >
-            {detailsOpen ? <PanelRightClose size={13} /> : <PanelRightOpen size={13} />}
-          </button>
+          <FsfTooltip title="Exchange String I/O" placement="bottom" content="Paste a Factorio 2.1 map exchange string to lock your resource/water/enemy sliders while scanning.">
+            <button type="button" className="fsf-btn" onClick={() => setExchangeOpen(true)}>
+              <FileCode2 size={13} /> Exchange String
+            </button>
+          </FsfTooltip>
+          <FsfTooltip title="Custom Formula & Hard Gates" placement="bottom" content="Edit metric weights, ideal/bad bounds, and pass/fail hard gates, then re-rank SQLite instantly.">
+            <button type="button" className="fsf-btn" onClick={() => setFormulaOpen(true)}>
+              <Sliders size={13} /> Formula & Gates
+            </button>
+          </FsfTooltip>
+          <FsfTooltip title="Engine & Mod Settings" placement="bottom" content="Configure Factorio 2.1 binary path, custom --mod-directory mode, and scan chunk radii.">
+            <button type="button" className="fsf-btn" onClick={() => setSettingsOpen(true)}>
+              <Settings size={13} /> Settings
+            </button>
+          </FsfTooltip>
+          <FsfTooltip title="Field Manual & Legend" badge="?" placement="bottom" content="Open the interactive guide covering the 2-stage engine, 5-planet metrics, map legend, and shortcuts.">
+            <button type="button" className="fsf-btn" onClick={() => setGuideOpen(true)}>
+              <CircleHelp size={13} /> Guide
+            </button>
+          </FsfTooltip>
+          <FsfTooltip title="Toggle Details Drawer" placement="bottom" content="Show or hide the right-hand surface telemetry and exchange-string panel.">
+            <button
+              type="button"
+              className="fsf-btn"
+              onClick={() => setDetailsOpen(!detailsOpen)}
+              aria-label="Toggle details drawer"
+            >
+              {detailsOpen ? <PanelRightClose size={13} /> : <PanelRightOpen size={13} />}
+            </button>
+          </FsfTooltip>
         </div>
       </header>
 
       {/* Full-bleed Map Canvas (behind floating Wube panels) */}
-      <MapInspector />
+      <MapInspector
+        onOpenGuide={() => setGuideOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
 
       {/* Left Floating Stack */}
       <section className="fsf-left-stack" aria-label="Scanner and Leaderboard">
@@ -189,33 +272,45 @@ export const App: React.FC = () => {
           <div className="fsf-panel fsf-surface-bar-inner">
             <div className="fsf-slot-grid" role="group" aria-label="Planets">
               {planets.map((p) => (
-                <button
+                <FsfTooltip
                   key={p.name}
-                  type="button"
-                  className={`fsf-slot-btn ${activePlanet === p.name ? 'is-active' : ''}`}
                   title={p.localisedName}
-                  aria-label={p.localisedName}
-                  aria-pressed={activePlanet === p.name}
-                  onClick={() => setActivePlanet(p.name)}
+                  badge={activePlanet === p.name ? 'Active' : undefined}
+                  placement="bottom"
+                  content={PLANET_HINTS[p.name] ?? `Inspect ${p.localisedName} terrain, resources, and hazards.`}
                 >
-                  <img src={`factorio-icon://planet/${p.iconName}`} alt={p.localisedName} />
-                </button>
+                  <button
+                    type="button"
+                    className={`fsf-slot-btn ${activePlanet === p.name ? 'is-active' : ''}`}
+                    aria-label={p.localisedName}
+                    aria-pressed={activePlanet === p.name}
+                    onClick={() => setActivePlanet(p.name)}
+                  >
+                    <img src={`factorio-icon://planet/${p.iconName}`} alt={p.localisedName} />
+                  </button>
+                </FsfTooltip>
               ))}
             </div>
 
             <div className="fsf-slot-grid" role="group" aria-label="Analytical Overlays">
               {OVERLAY_SLOTS.map((slot) => (
-                <button
+                <FsfTooltip
                   key={slot.key}
-                  type="button"
-                  className={`fsf-slot-btn ${overlays[slot.key] ? 'is-active' : ''}`}
                   title={slot.title}
-                  aria-label={slot.title}
-                  aria-pressed={overlays[slot.key]}
-                  onClick={() => toggleOverlay(slot.key)}
+                  badge={overlays[slot.key] ? 'On' : 'Off'}
+                  placement="bottom"
+                  content={slot.desc}
                 >
-                  {slot.icon}
-                </button>
+                  <button
+                    type="button"
+                    className={`fsf-slot-btn ${overlays[slot.key] ? 'is-active' : ''}`}
+                    aria-label={slot.title}
+                    aria-pressed={overlays[slot.key]}
+                    onClick={() => toggleOverlay(slot.key)}
+                  >
+                    {slot.icon}
+                  </button>
+                </FsfTooltip>
               ))}
             </div>
           </div>
@@ -229,6 +324,7 @@ export const App: React.FC = () => {
       <ExchangeModal open={exchangeOpen} onClose={() => setExchangeOpen(false)} />
       <FormulaModal open={formulaOpen} onClose={() => setFormulaOpen(false)} />
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <GuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
     </main>
   );
 };
